@@ -1,0 +1,44 @@
+达芬奇插件 · 安装和卸载说明
+==========================
+
+适用：macOS 的 DaVinci Resolve Studio（Intel / Apple Silicon）。
+当前是优化媒体只读诊断版，尚未提供优化媒体删除功能。
+
+本文件旁边有两个程序：
+  一键安装.command  —— 安装插件
+  一键卸载.command  —— 卸载插件
+
+一、安装
+1. 完整解压下载的 ZIP，打开解压后的 DaFenQi-macOS 文件夹。
+2. 双击旁边的「一键安装.command」，等待“安装完成”弹窗。
+   无需手动输入命令、安装 Python 或提供管理员密码。
+3. 重启 DaVinci Resolve Studio。
+4. 打开一个有优化媒体的小型测试项目。
+5. 选择「工作区 → 脚本 → Utility → OptimizedMediaDiagnostic」。
+6. 在桌面查看生成的 Resolve-OptimizedMedia-Diagnostic-日期时间.txt。
+   如果 macOS 询问桌面访问权限，请允许后再运行。
+
+二、卸载
+1. 双击旁边的「一键卸载.command」。
+2. 等待“卸载完成”弹窗，然后重启 Resolve。
+3. 插件脚本会被移到废纸篓；旧版本备份和诊断报告会保留。
+   重新安装可直接再次双击「一键安装.command」。
+
+三、打不开时怎么办
+安装和卸载程序未经 Apple 签名或公证。
+如 macOS 阻止打开，请在 Finder 中右键该文件，选择“打开”。
+如仍被拦截，可在「系统设置 → 隐私与安全性」中按系统提示允许本次打开。
+无需关闭系统安全保护。
+
+如果提示“安装包不完整”，请重新完整解压，保留旁边的 scripts 文件夹。
+如果安装或卸载报错，请查看终端窗口中的错误信息。
+
+四、补充信息
+重复安装相同版本不会重复添加脚本；更新前自动备份旧版，弹窗会显示备份路径。
+安装不会自动关闭 Resolve，请自行重启后再查看菜单。
+安装目录（Finder → 前往 → 前往文件夹）：
+~/Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion/Scripts/Utility/
+
+卸载仅处理本插件的 OptimizedMediaDiagnostic.lua，不删除媒体或其他插件。
+诊断报告可能包含项目名和素材路径，分享前可以脱敏。
+Finder 双击、macOS 弹窗和 Resolve 菜单尚待 Mac 实机验证。

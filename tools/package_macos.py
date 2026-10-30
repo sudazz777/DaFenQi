@@ -10,8 +10,9 @@ def build(destination: Path) -> None:
     root = Path(__file__).resolve().parents[1]
     files = (
         "README.md",
-        "install-macos.command",
-        "uninstall-macos.command",
+        "安装说明.txt",
+        "一键安装.command",
+        "一键卸载.command",
         "scripts/OptimizedMediaDiagnostic.lua",
     )
     destination.parent.mkdir(parents=True, exist_ok=True)

@@ -37,7 +37,7 @@ scripts_dir="$HOME/Library/Application Support/Blackmagic Design/DaVinci Resolve
 target_path="$scripts_dir/OptimizedMediaDiagnostic.lua"
 
 if [[ ! -s "$source_path" ]]; then
-    show_message '安装包不完整' '请先完整解压 ZIP，再双击 install-macos.command。请保留同目录下的 scripts 文件夹。'
+    show_message '安装包不完整' '请先完整解压 ZIP，再双击「一键安装.command」。请保留同目录下的 scripts 文件夹，具体步骤见旁边的「安装说明.txt」。'
     exit 1
 fi
 mkdir -p "$scripts_dir"

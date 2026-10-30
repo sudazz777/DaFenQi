@@ -16,7 +16,15 @@ Blackmagic 的 [Resolve 17 新功能指南](https://documents.blackmagicdesign.c
 
 [下载 macOS 一键安装 / 卸载包](https://github.com/sudazz777/DaFenQi/raw/refs/heads/codex/optimized-media-diagnostic/dist/DaFenQi-macOS.zip)
 
-1. 下载并完整解压安装包，双击 **install-macos.command**。自动安装到当前用户的 Resolve 脚本目录，弹窗显示结果，无需管理员密码。请保留安装程序旁的 `scripts` 文件夹。
+解压后，安装程序、卸载程序和安装说明放在同一文件夹中：
+
+| 文件 | 用途 |
+| --- | --- |
+| [一键安装.command](一键安装.command) | 双击安装插件 |
+| [一键卸载.command](一键卸载.command) | 双击卸载插件 |
+| [安装说明.txt](安装说明.txt) | 双击查看中文安装、使用和卸载步骤 |
+
+1. 下载并完整解压安装包，双击 **一键安装.command**。自动安装到当前用户的 Resolve 脚本目录，弹窗显示结果，无需管理员密码。请保留安装程序旁的 `scripts` 文件夹。
 2. 重启 Resolve Studio，打开一个有优化媒体的小型测试项目。
 3. 选择 **工作区 → 脚本 → Utility → OptimizedMediaDiagnostic**。
 4. 桌面生成 `Resolve-OptimizedMedia-Diagnostic-日期时间.txt`。状态输出在工作区的控制台中；若 macOS 询问桌面访问权限，需允许后才能写报告。
@@ -27,11 +35,11 @@ Blackmagic 的 [Resolve 17 新功能指南](https://documents.blackmagicdesign.c
 
 安装程序未经 Apple 签名或公证。如 macOS 阻止打开，可在 Finder 右键文件选择“打开”；如仍被拦截，可在“系统设置 → 隐私与安全性”中按系统提示允许本次打开，无需关闭系统安全保护。
 
-也可在终端输入 `bash `（末尾留空格），把 `install-macos.command` 拖入终端后回车。手动安装则将 `scripts/OptimizedMediaDiagnostic.lua` 复制到上述目录。
+也可在终端输入 `bash `（末尾留空格），把 `一键安装.command` 拖入终端后回车。手动安装则将 `scripts/OptimizedMediaDiagnostic.lua` 复制到上述目录。
 
 ## 一键卸载
 
-双击 **uninstall-macos.command**，把已安装的 `OptimizedMediaDiagnostic.lua` 移到当前用户的废纸篓，并显示结果。重启 Resolve 后脚本菜单项会消失。重复卸载会提示无需卸载。
+双击 **一键卸载.command**，把已安装的 `OptimizedMediaDiagnostic.lua` 移到当前用户的废纸篓，并显示结果。重启 Resolve 后脚本菜单项会消失。重复卸载会提示无需卸载。
 
 卸载只处理本插件的脚本，保留其他脚本、旧版本备份、诊断报告和所有项目媒体。需要恢复时，按卸载弹窗中的路径从废纸篓取回脚本，放回原安装目录；也可重新运行安装程序。
 
