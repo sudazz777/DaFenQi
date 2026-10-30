@@ -32,9 +32,9 @@ if [[ "$(uname -s)" != 'Darwin' ]]; then
 fi
 
 task_dir="$(cd -- "$(dirname -- "$0")" && pwd)"
-source_path="$task_dir/scripts/OptimizedMediaCleaner.lua"
+source_path="$task_dir/scripts/优化媒体检测.lua"
 scripts_dir="$HOME/Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion/Scripts/Utility"
-target_path="$scripts_dir/OptimizedMediaCleaner.lua"
+target_path="$scripts_dir/优化媒体检测.lua"
 
 if [[ ! -s "$source_path" ]]; then
     show_message '安装包不完整' '请先完整解压 ZIP，再双击「一键安装.command」。请保留同目录下的 scripts 文件夹，具体步骤见旁边的「安装说明.txt」。'
@@ -43,7 +43,7 @@ fi
 mkdir -p "$scripts_dir"
 
 if [[ -L "$target_path" || ( -e "$target_path" && ! -f "$target_path" ) ]]; then
-    show_message '无法安装' '安装目标不是普通文件。请检查 Utility 目录下的 OptimizedMediaCleaner.lua 后重试。'
+    show_message '无法安装' '安装目标不是普通文件。请检查 Utility 目录下的 优化媒体检测.lua 后重试。'
     exit 1
 fi
 
@@ -67,10 +67,20 @@ else
     result='优化媒体清理插件安装完成。'
 fi
 
+
+# Preserve the old English-named entry as a hidden backup after the new entry is installed.
+legacy_path="$scripts_dir/OptimizedMediaCleaner.lua"
+if [[ -f "$legacy_path" && ! -L "$legacy_path" ]]; then
+    legacy_backup="$(mktemp "$scripts_dir/.OptimizedMediaCleaner.renamed.XXXXXX")"
+    mv "$legacy_path" "$legacy_backup"
+    backup_note="$backup_note
+旧英文入口备份：$legacy_backup"
+fi
+
 show_message 'DaFenQi 安装完成' "$result
 
 重启 DaVinci Resolve Studio，打开项目，选择：
-工作区 → 脚本 → Utility → OptimizedMediaCleaner
+工作区 → 脚本 → Utility → 优化媒体检测
 
 运行后点击「扫描所有项目」。清理操作只移到废纸篓，不会自动清空。
 

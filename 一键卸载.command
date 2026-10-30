@@ -26,10 +26,10 @@ if [[ "$(uname -s)" != 'Darwin' ]]; then
 fi
 
 scripts_dir="$HOME/Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion/Scripts/Utility"
-target_path="$scripts_dir/OptimizedMediaCleaner.lua"
+target_path="$scripts_dir/优化媒体检测.lua"
 
 if [[ -L "$target_path" || ( -e "$target_path" && ! -f "$target_path" ) ]]; then
-    show_message '无法卸载' '安装目标不是普通文件。请检查 Utility 目录下的 OptimizedMediaCleaner.lua 后重试。'
+    show_message '无法卸载' '安装目标不是普通文件。请检查 Utility 目录下的 优化媒体检测.lua 后重试。'
     exit 1
 fi
 if [[ ! -f "$target_path" ]]; then
@@ -40,11 +40,11 @@ fi
 # Move only our installed script. Keep backups and every other Resolve script.
 mkdir -p "$HOME/.Trash"
 trash_dir="$(mktemp -d "$HOME/.Trash/DaFenQi-Uninstall.XXXXXX")"
-mv "$target_path" "$trash_dir/OptimizedMediaCleaner.lua"
+mv "$target_path" "$trash_dir/优化媒体检测.lua"
 
 show_message 'DaFenQi 卸载完成' "插件脚本已移到废纸篓。重启 Resolve 后菜单中的脚本项会消失。
 
 如需恢复，可从以下位置取回脚本，放回原安装目录：
-$trash_dir/OptimizedMediaCleaner.lua
+$trash_dir/优化媒体检测.lua
 
 原有脚本备份文件已保留。"

@@ -6,7 +6,7 @@ DaFenQi 0.2：项目优化媒体管理（macOS / DaVinci Resolve Studio）
 若 macOS 拦截，在 Finder 右键选择「打开」，或按隐私与安全性提示允许。
 
 二、打开插件
-打开项目 → 工作区 → 脚本 → Utility → OptimizedMediaCleaner。
+打开项目 → 工作区 → 脚本 → Utility → 优化媒体检测。
 点击「扫描所有项目」。插件自动读取本机项目库及缓存位置，不写死用户名或盘符。
 
 三、查看
