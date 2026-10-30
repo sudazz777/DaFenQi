@@ -32,9 +32,9 @@ if [[ "$(uname -s)" != 'Darwin' ]]; then
 fi
 
 task_dir="$(cd -- "$(dirname -- "$0")" && pwd)"
-source_path="$task_dir/scripts/OptimizedMediaDiagnostic.lua"
+source_path="$task_dir/scripts/OptimizedMediaCleaner.lua"
 scripts_dir="$HOME/Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion/Scripts/Utility"
-target_path="$scripts_dir/OptimizedMediaDiagnostic.lua"
+target_path="$scripts_dir/OptimizedMediaCleaner.lua"
 
 if [[ ! -s "$source_path" ]]; then
     show_message '安装包不完整' '请先完整解压 ZIP，再双击「一键安装.command」。请保留同目录下的 scripts 文件夹，具体步骤见旁边的「安装说明.txt」。'
@@ -43,7 +43,7 @@ fi
 mkdir -p "$scripts_dir"
 
 if [[ -L "$target_path" || ( -e "$target_path" && ! -f "$target_path" ) ]]; then
-    show_message '无法安装' '安装目标不是普通文件。请检查 Utility 目录下的 OptimizedMediaDiagnostic.lua 后重试。'
+    show_message '无法安装' '安装目标不是普通文件。请检查 Utility 目录下的 OptimizedMediaCleaner.lua 后重试。'
     exit 1
 fi
 
@@ -52,26 +52,26 @@ if [[ -f "$target_path" ]] && cmp -s "$source_path" "$target_path"; then
     result='已安装相同版本，无需更新。'
 else
     # Stage and verify the complete payload before replacing the installed file.
-    temp_file="$(mktemp "$scripts_dir/.OptimizedMediaDiagnostic.install.XXXXXX")"
+    temp_file="$(mktemp "$scripts_dir/.OptimizedMediaCleaner.install.XXXXXX")"
     cp "$source_path" "$temp_file"
     chmod 644 "$temp_file"
     cmp "$source_path" "$temp_file"
     if [[ -f "$target_path" ]]; then
-        backup_path="$(mktemp "$scripts_dir/.OptimizedMediaDiagnostic.backup.XXXXXX")"
+        backup_path="$(mktemp "$scripts_dir/.OptimizedMediaCleaner.backup.XXXXXX")"
         cp -p "$target_path" "$backup_path"
         backup_note="
 旧版本备份：$backup_path"
     fi
     mv -f "$temp_file" "$target_path"
     temp_file=''
-    result='只读诊断脚本安装完成。'
+    result='优化媒体清理插件安装完成。'
 fi
 
 show_message 'DaFenQi 安装完成' "$result
 
 重启 DaVinci Resolve Studio，打开项目，选择：
-工作区 → 脚本 → Utility → OptimizedMediaDiagnostic
+工作区 → 脚本 → Utility → OptimizedMediaCleaner
 
-运行后会在桌面生成诊断报告。当前版本没有媒体删除功能。
+运行后点击「扫描所有项目」。清理操作只移到废纸篓，不会自动清空。
 
 安装位置：$target_path$backup_note"

@@ -13,7 +13,7 @@ def build(destination: Path) -> None:
         "安装说明.txt",
         "一键安装.command",
         "一键卸载.command",
-        "scripts/OptimizedMediaDiagnostic.lua",
+        "scripts/OptimizedMediaCleaner.lua",
     )
     destination.parent.mkdir(parents=True, exist_ok=True)
     with ZipFile(destination, "w", compression=ZIP_DEFLATED) as archive:
