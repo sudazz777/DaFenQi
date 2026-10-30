@@ -103,14 +103,24 @@ local function inspectGroup(fd, name)
     local gs = stat(fd, name)
     assert(kind(gs) == 0x4000, '分组不是普通目录。')
     return scoped(childdir(fd, name), function(gfd)
-        local row = {id=name, identity=identity(gs), files={}, variants={}, count=0, bytes=0, allocated=0}
+        local row = {id=name, identity=identity(gs), files={}, metadata={}, variants={}, count=0, bytes=0, allocated=0}
+        local function finderMetadata(parent,name,variant)
+            if name~='.DS_Store' then return false end
+            local fs=stat(parent,name)
+            assert(kind(fs)==0x8000 and fs.nlink==1,'Finder 元数据不是普通文件。')
+            row.metadata[#row.metadata+1]={variant=variant,name=name,signature=signature(fs)}
+            row.bytes=row.bytes+tonumber(fs.size);row.allocated=row.allocated+tonumber(fs.blocks)*512
+            return true
+        end
         for _, variant in ipairs(names(gfd)) do
+            if not finderMetadata(gfd,variant,'') then
             assert(hash(variant), '分组中存在无法识别的项目：' .. variant)
             local vs = stat(gfd, variant)
             assert(kind(vs) == 0x4000, '格式目录不是普通目录：' .. variant)
             row.variants[#row.variants+1] = {name=variant, identity=identity(vs)}
             scoped(childdir(gfd, variant), function(vfd)
                 for _, file in ipairs(names(vfd)) do
+                    if not finderMetadata(vfd,file,variant) then
                     assert(file:match('^%d%d%d%d%d%d%d%d%d%d%.dvcc$'), '存在非优化帧文件：' .. file)
                     local fs = stat(vfd, file)
                     assert(kind(fs) == 0x8000 and fs.nlink == 1, '拒绝符号链接、硬链接或特殊文件：' .. file)
@@ -118,8 +128,10 @@ local function inspectGroup(fd, name)
                     row.count = row.count + 1
                     row.bytes = row.bytes + tonumber(fs.size)
                     row.allocated = row.allocated + tonumber(fs.blocks) * 512
+                    end
                 end
             end)
+            end
         end
         assert(row.count > 0, '分组中没有优化媒体帧。')
         return row
@@ -145,22 +157,28 @@ function M.scan(cache)
         return scoped(ofd, function(root)
             local result={cache=cache, rootIdentity=identity(stat(root,'.')), rows={}, rejected={}}
             for _, name in ipairs(names(root)) do
+                if not (name=='.DS_Store' and kind(stat(root,name))==0x8000) then
                 local good, row = pcall(inspectGroup, root, name)
                 if good then result.rows[#result.rows+1]=row
                 else result.rejected[#result.rejected+1]={id=name, reason=tostring(row)} end
+                end
             end
             return result
         end)
     end)
 end
 local function same(a,b)
-    if a.identity ~= b.identity or #a.files ~= #b.files or #a.variants ~= #b.variants then return false end
+    if a.identity ~= b.identity or #a.files ~= #b.files or #a.variants ~= #b.variants or #a.metadata~=#b.metadata then return false end
     for i,f in ipairs(a.files) do
         local g=b.files[i]
         if f.variant ~= g.variant or f.name ~= g.name or f.signature ~= g.signature then return false end
     end
     for i,v in ipairs(a.variants) do
         if v.name ~= b.variants[i].name or v.identity ~= b.variants[i].identity then return false end
+    end
+    for i,m in ipairs(a.metadata) do
+        local n=b.metadata[i]
+        if m.variant~=n.variant or m.name~=n.name or m.signature~=n.signature then return false end
     end
     return true
 end

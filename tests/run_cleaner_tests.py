@@ -20,6 +20,9 @@ root=fixture/'cache'
 frame(root,a)
 frame(root,a,'0000000002.dvcc')
 frame(root,b)
+(root/'OptimizedMedia'/'.DS_Store').write_bytes(b'Finder root metadata')
+(root/'OptimizedMedia'/a/'.DS_Store').write_bytes(b'Finder group metadata')
+(root/'OptimizedMedia'/a/c/'.DS_Store').write_bytes(b'Finder variant metadata')
 source=fixture/'source.mov';source.write_bytes(b'ORIGINAL-MEDIA-KEEP')
 render=root/'project-id'/'render.dvcc';render.parent.mkdir(parents=True);render.write_bytes(b'RENDER-CACHE-KEEP')
 proxy=fixture/'proxy.mov';proxy.write_bytes(b'PROXY-KEEP')
@@ -43,6 +46,8 @@ assert r.returncode==0
 for p,content in checks.items(): assert p.read_bytes()==content,p
 assert (root/'OptimizedMedia'/b/c/'0000000001.dvcc').exists()
 assert (fixture/'trash'/a/c/'0000000001.dvcc').read_bytes()==b'optimized-test-frame'
+assert (fixture/'trash'/a/'.DS_Store').read_bytes()==b'Finder group metadata'
+assert (root/'OptimizedMedia'/'.DS_Store').read_bytes()==b'Finder root metadata'
 assert source.stat().st_nlink==2
 print('PASS: original source, proxy, render cache, unselected optimized media and rejected entries are unchanged')
 
