@@ -494,33 +494,36 @@ local function main()
     local projectID=project:GetUniqueId()
     local fusion=app:Fusion()
     local ui=fusion.UIManager
+    for _,existing in pairs(ui:FindWindows('DaFenQiProjectManagerV02') or {}) do
+        if existing.Visible then existing:Show();return end
+    end
     local disp=bmd.UIDispatcher(ui)
-    local win=disp:AddWindow({ID='DaFenQiCleaner',WindowTitle='DaFenQi · 项目优化媒体',Geometry={100,100,1160,720}},ui:VGroup{
+    local win=disp:AddWindow({ID='DaFenQiProjectManagerV02',WindowTitle='DaFenQi · 项目优化媒体',Geometry={100,100,1160,720}},ui:VGroup{
         ui:Label{Text='当前项目：'..project:GetName(),Weight=0},
         ui:Label{Text='自动读取项目库与缓存位置 · 清理只移到废纸篓',Weight=0},
-        ui:HGroup{Weight=0,ui:Button{ID='Scan',Text='扫描所有项目'},ui:Button{ID='Locate',Text='查看优化媒体位置'},ui:Button{ID='Copy',Text='复制所选路径'}},
-        ui:Tree{ID='List',ColumnCount=5,RootIsDecorated=true,AlternatingRowColors=true,SelectionMode='ExtendedSelection'},
-        ui:Label{ID='Status',Text='点击“扫描所有项目”。项目归属依据媒体属性匹配，请核对素材名；无法匹配的内容会单列。',WordWrap=true,Weight=0},
-        ui:CheckBox{ID='Shared',Checked=false,Text='我已核对匹配结果；理解共用的优化媒体移走后，相关项目可能需要重新生成。',Weight=0},
-        ui:HGroup{Weight=0,ui:Button{ID='Current',Text='清理当前项目…',Enabled=false},ui:Button{ID='All',Text='清理全部项目…',Enabled=false},ui:Button{ID='Selected',Text='清理所选项目 / 素材…',Enabled=false},ui:Button{ID='Close',Text='关闭'}}
+        ui:HGroup{Weight=0,ui:Button{ID='DFScan',Text='扫描所有项目'},ui:Button{ID='DFLocate',Text='查看优化媒体位置'},ui:Button{ID='DFCopy',Text='复制所选路径'}},
+        ui:Tree{ID='DFList',ColumnCount=5,RootIsDecorated=true,AlternatingRowColors=true,SelectionMode='ExtendedSelection'},
+        ui:Label{ID='DFStatus',Text='点击“扫描所有项目”。项目归属依据媒体属性匹配，请核对素材名；无法匹配的内容会单列。',WordWrap=true,Weight=0},
+        ui:CheckBox{ID='DFShared',Checked=false,Text='我已核对匹配结果；理解共用的优化媒体移走后，相关项目可能需要重新生成。',Weight=0},
+        ui:HGroup{Weight=0,ui:Button{ID='DFCurrent',Text='清理当前项目…',Enabled=false},ui:Button{ID='DFAll',Text='清理全部项目…',Enabled=false},ui:Button{ID='DFSelected',Text='清理所选项目 / 素材…',Enabled=false},ui:Button{ID='DFClose',Text='关闭'}}
     })
     local items=win:GetItems()
     local state=nil
     local bindings={}
     local function enable()
-        local ready=items.Shared.Checked and state~=nil
-        items.Current.Enabled=ready;items.All.Enabled=ready;items.Selected.Enabled=ready
+        local ready=items.DFShared.Checked and state~=nil
+        items.DFCurrent.Enabled=ready;items.DFAll.Enabled=ready;items.DFSelected.Enabled=ready
     end
     local function groupPath(group) return group.scan.cache..'/OptimizedMedia/'..group.row.id end
     local function updateTree()
-        items.List:Clear();bindings={}
-        local header=items.List:NewItem()
+        items.DFList:Clear();bindings={}
+        local header=items.DFList:NewItem()
         for col,text in ipairs({'项目 / 素材','优化媒体数量','占用空间','归属状态','位置'}) do header.Text[col-1]=text end
-        items.List:SetHeaderItem(header)
+        items.DFList:SetHeaderItem(header)
         local displayed={}
         local function addGroup(parent,group,names,status)
             local row=group.row
-            local child=items.List:NewItem()
+            local child=items.DFList:NewItem()
             child.Text[0]=names or row.id;child.Text[1]=tostring(row.count)..' 帧文件';child.Text[2]=M.size(row.allocated);child.Text[3]=status
             child.Text[4]=groupPath(group);child.ToolTip[4]=child.Text[4]
             parent:AddChild(child);bindings[#bindings+1]={item=child,groups={group}}
@@ -537,13 +540,13 @@ local function main()
                     end
                 end
             end
-            local parent=items.List:NewItem()
+            local parent=items.DFList:NewItem()
             parent.Text[0]=(p.current and '● 当前：' or '')..p.name
             parent.Text[1]=tostring(#groups)..' 个分组';parent.Text[2]=M.size(total)
             parent.Text[3]=#groups>0 and '属性匹配 · 请核对' or '未匹配到（不代表不存在）'
             parent.Text[4]=p.library
             parent.Expanded=p.current or #groups>0
-            items.List:AddTopLevelItem(parent);bindings[#bindings+1]={item=parent,groups=groups}
+            items.DFList:AddTopLevelItem(parent);bindings[#bindings+1]={item=parent,groups=groups}
             for _,group in ipairs(groups) do
                 addGroup(parent,group,labels[group.key],#group.row.matches>1 and '多个项目匹配 · 可能共享' or '属性匹配 · 待核对')
             end
@@ -551,15 +554,15 @@ local function main()
         local unknown={}
         for _,group in ipairs(state.groups) do if not displayed[group.key] then unknown[#unknown+1]=group end end
         if #unknown>0 then
-            local parent=items.List:NewItem();parent.Text[0]='未确认归属';parent.Text[1]=#unknown..' 个分组';parent.Expanded=true
-            items.List:AddTopLevelItem(parent);bindings[#bindings+1]={item=parent,groups=unknown}
+            local parent=items.DFList:NewItem();parent.Text[0]='未确认归属';parent.Text[1]=#unknown..' 个分组';parent.Expanded=true
+            items.DFList:AddTopLevelItem(parent);bindings[#bindings+1]={item=parent,groups=unknown}
             for _,group in ipairs(unknown) do addGroup(parent,group,nil,'未归属 · 可查看位置') end
         end
-        items.List.ColumnWidth[0]=340;items.List.ColumnWidth[1]=140;items.List.ColumnWidth[2]=110;items.List.ColumnWidth[3]=240;items.List.ColumnWidth[4]=480
+        items.DFList.ColumnWidth[0]=340;items.DFList.ColumnWidth[1]=140;items.DFList.ColumnWidth[2]=110;items.DFList.ColumnWidth[3]=240;items.DFList.ColumnWidth[4]=480
     end
     local function refresh()
-        state=nil;bindings={};items.List:Clear();enable()
-        items.Status.Text='正在读取项目库并检查优化媒体，请稍候…'
+        state=nil;bindings={};items.DFList:Clear();enable()
+        items.DFStatus.Text='正在读取项目库并检查优化媒体，请稍候…'
         local ok,result=pcall(function()
             local catalog=M.catalog(app)
             local value={catalog=catalog,scans={},groups={},errors={},bytes=0,files=0}
@@ -577,9 +580,9 @@ local function main()
             for _,err in ipairs(catalog.errors) do value.errors[#value.errors+1]=err end
             return value
         end)
-        if not ok then items.Status.Text='扫描失败：'..tostring(result);return end
+        if not ok then items.DFStatus.Text='扫描失败：'..tostring(result);return end
         state=result;updateTree();enable()
-        items.Status.Text=string.format('已索引 %d 个项目；发现 %d 个优化媒体分组、%d 个帧文件，占用 %s。共享分组在总量中只计算一次。%s',#state.catalog.projects,#state.groups,state.files,M.size(state.bytes),#state.errors>0 and ('\n部分位置无法读取或已跳过：'..#state.errors..' 处；结果不完整。') or '')
+        items.DFStatus.Text=string.format('已索引 %d 个项目；发现 %d 个优化媒体分组、%d 个帧文件，占用 %s。共享分组在总量中只计算一次。%s',#state.catalog.projects,#state.groups,state.files,M.size(state.bytes),#state.errors>0 and ('\n部分位置无法读取或已跳过：'..#state.errors..' 处；结果不完整。') or '')
     end
     local function selectedGroups()
         local groups,seen={},{}
@@ -605,10 +608,10 @@ local function main()
         return paths
     end
     local function move(groups,title)
-        if not state or not items.Shared.Checked then return end
-        if #groups==0 then items.Status.Text='此范围没有匹配到可清理的优化媒体。';return end
+        if not state or not items.DFShared.Checked then return end
+        if #groups==0 then items.DFStatus.Text='此范围没有匹配到可清理的优化媒体。';return end
         local current=manager:GetCurrentProject()
-        if not current or current:GetUniqueId()~=projectID then items.Status.Text='项目已切换，请关闭窗口重新运行。';return end
+        if not current or current:GetUniqueId()~=projectID then items.DFStatus.Text='项目已切换，请关闭窗口重新运行。';return end
         local bytes,preview=0,{}
         for _,group in ipairs(groups) do
             bytes=bytes+group.row.allocated
@@ -616,20 +619,20 @@ local function main()
             for _,match in ipairs(group.row.matches) do labels[#labels+1]=match.project.name..'：'..table.concat(match.names,' / ') end
             preview[#preview+1]=(#labels>0 and table.concat(labels,'；') or '未确认归属')..'\n'..groupPath(group)
         end
-        local confirm=disp:AddWindow({ID='DaFenQiConfirm',WindowTitle=title..' · 移到废纸篓',Geometry={180,180,900,520}},ui:VGroup{
+        local confirm=disp:AddWindow({ID='DaFenQiProjectConfirmV02',WindowTitle=title..' · 移到废纸篓',Geometry={180,180,900,520}},ui:VGroup{
             ui:Label{Text='将 '..#groups..' 个分组（'..M.size(bytes)..'）移到 macOS 废纸篓，可恢复。',Weight=0},
             ui:TextEdit{ReadOnly=true,PlainText=table.concat(preview,'\n\n')},
             ui:Label{Text='项目归属来自起始时间码、帧数和帧率匹配，不是 Resolve 的直接路径映射。请核对清单；共享项目可能同时受影响。清空废纸篓前不会释放这些空间。',WordWrap=true,Weight=0},
-            ui:HGroup{Weight=0,ui:Button{ID='Cancel',Text='取消'},ui:Button{ID='Confirm',Text='移到废纸篓'}}
+            ui:HGroup{Weight=0,ui:Button{ID='DFCancel',Text='取消'},ui:Button{ID='DFConfirm',Text='移到废纸篓'}}
         })
         local accepted=false
-        function confirm.On.Cancel.Clicked(ev) disp:ExitLoop() end
-        function confirm.On.DaFenQiConfirm.Close(ev) disp:ExitLoop() end
-        function confirm.On.Confirm.Clicked(ev) accepted=true;disp:ExitLoop() end
+        function confirm.On.DFCancel.Clicked(ev) disp:ExitLoop() end
+        function confirm.On.DaFenQiProjectConfirmV02.Close(ev) disp:ExitLoop() end
+        function confirm.On.DFConfirm.Clicked(ev) accepted=true;disp:ExitLoop() end
         confirm:Show();disp:RunLoop();confirm:Hide()
         if not accepted then return end
         current=manager:GetCurrentProject()
-        if not current or current:GetUniqueId()~=projectID then items.Status.Text='项目已切换，未执行移动。';return end
+        if not current or current:GetUniqueId()~=projectID then items.DFStatus.Text='项目已切换，未执行移动。';return end
         local batches={}
         for _,group in ipairs(groups) do
             local batch=batches[group.scan.cache]
@@ -646,19 +649,19 @@ local function main()
             else failures[#failures+1]=tostring(result) end
         end
         refresh()
-        items.Status.Text='已将 '..count..' 个分组移到废纸篓，可恢复；未清空废纸篓。'..(#failures>0 and ('\n部分移动失败：'..table.concat(failures,'\n')) or '')
+        items.DFStatus.Text='已将 '..count..' 个分组移到废纸篓，可恢复；未清空废纸篓。'..(#failures>0 and ('\n部分移动失败：'..table.concat(failures,'\n')) or '')
         if #destinations>0 then print('DaFenQi 废纸篓位置：\n'..table.concat(destinations,'\n')) end
     end
-    function win.On.Scan.Clicked(ev) refresh() end
-    function win.On.Shared.Clicked(ev) enable() end
-    function win.On.Locate.Clicked(ev)
+    function win.On.DFScan.Clicked(ev) refresh() end
+    function win.On.DFShared.Clicked(ev) enable() end
+    function win.On.DFLocate.Clicked(ev)
         for _,path in ipairs(pathsForSelection()) do os.execute('/usr/bin/open -R '..quote(path)) end
     end
-    function win.On.Copy.Clicked(ev)
+    function win.On.DFCopy.Clicked(ev)
         local pipe=io.popen('/usr/bin/pbcopy','w')
-        if pipe then pipe:write(table.concat(pathsForSelection(),'\n'));pipe:close();items.Status.Text='完整路径已复制。' end
+        if pipe then pipe:write(table.concat(pathsForSelection(),'\n'));pipe:close();items.DFStatus.Text='完整路径已复制。' end
     end
-    function win.On.Current.Clicked(ev)
+    function win.On.DFCurrent.Clicked(ev)
         if not state then return end
         local groups={}
         for _,group in ipairs(state.groups) do
@@ -666,10 +669,10 @@ local function main()
         end
         move(groups,'清理当前项目')
     end
-    function win.On.All.Clicked(ev) if state then move(state.groups,'清理全部项目（所有已扫描缓存位置）') end end
-    function win.On.Selected.Clicked(ev) move(selectedGroups(),'清理所选项目 / 素材') end
-    function win.On.Close.Clicked(ev) disp:ExitLoop() end
-    function win.On.DaFenQiCleaner.Close(ev) disp:ExitLoop() end
+    function win.On.DFAll.Clicked(ev) if state then move(state.groups,'清理全部项目（所有已扫描缓存位置）') end end
+    function win.On.DFSelected.Clicked(ev) move(selectedGroups(),'清理所选项目 / 素材') end
+    function win.On.DFClose.Clicked(ev) win:Hide();disp:ExitLoop() end
+    function win.On.DaFenQiProjectManagerV02.Close(ev) win:Hide();disp:ExitLoop() end
     win:Show();disp:RunLoop();win:Hide()
 end
 local ok,err=pcall(main)
