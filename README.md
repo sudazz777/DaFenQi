@@ -14,7 +14,7 @@ Blackmagic 的 [Resolve 17 新功能指南](https://documents.blackmagicdesign.c
 
 无需安装 Python 或第三方库，使用 Resolve 内置的 Lua。支持 Apple Silicon 和 Intel Mac。
 
-[下载 macOS 一键安装 / 卸载包](https://github.com/sudazz777/DaFenQi/raw/refs/heads/codex/optimized-media-diagnostic/dist/DaFenQi-macOS.zip)
+[下载 macOS 一键安装 / 卸载包](https://github.com/sudazz777/DaFenQi/raw/refs/heads/main/dist/DaFenQi-macOS.zip)
 
 解压后，安装程序、卸载程序和安装说明放在同一文件夹中：
 
