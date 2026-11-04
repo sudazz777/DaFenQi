@@ -498,14 +498,65 @@ local function main()
         if existing.Visible then existing:Show();return end
     end
     local disp=bmd.UIDispatcher(ui)
-    local win=disp:AddWindow({ID='DaFenQiProjectManagerV02',WindowTitle='DaFenQi · 项目优化媒体',Geometry={100,100,1160,720}},ui:VGroup{
-        ui:Label{Text='当前项目：'..project:GetName(),Weight=0},
-        ui:Label{Text='自动读取项目库与缓存位置 · 清理只移到废纸篓',Weight=0},
-        ui:HGroup{Weight=0,ui:Button{ID='DFScan',Text='扫描所有项目'},ui:Button{ID='DFLocate',Text='查看优化媒体位置'},ui:Button{ID='DFCopy',Text='复制所选路径'}},
-        ui:Tree{ID='DFList',ColumnCount=5,RootIsDecorated=true,AlternatingRowColors=true,SelectionMode='ExtendedSelection'},
-        ui:Label{ID='DFStatus',Text='点击“扫描所有项目”。项目归属依据媒体属性匹配，请核对素材名；无法匹配的内容会单列。',WordWrap=true,Weight=0},
-        ui:CheckBox{ID='DFShared',Checked=false,Text='我已核对匹配结果；理解共用的优化媒体移走后，相关项目可能需要重新生成。',Weight=0},
-        ui:HGroup{Weight=0,ui:Button{ID='DFCurrent',Text='清理当前项目…',Enabled=false},ui:Button{ID='DFAll',Text='清理全部项目…',Enabled=false},ui:Button{ID='DFSelected',Text='清理所选项目 / 素材…',Enabled=false},ui:Button{ID='DFClose',Text='关闭'}}
+    local theme=[[
+        QWidget { background-color: #1c1e24; color: #e4e7ee; font-size: 13px; }
+        QLabel { background: transparent; border: none; }
+        QPushButton { background: #2b2e38; border: 1px solid #414654;
+            border-radius: 7px; padding: 8px 15px; min-height: 18px; }
+        QPushButton:hover { background: #363c4a; border-color: #64748b; }
+        QPushButton:pressed { background: #202b3d; }
+        QPushButton:disabled { color: #7c8494; background: #252830; border-color: #333844; }
+        QPushButton#DFScan { background: #477be7; color: white; border-color: #6594fa; font-weight: bold; }
+        QPushButton#DFScan:hover { background: #568af4; }
+        QPushButton#DFScan:disabled { background: #303c55; color: #91a2bf; border-color: #414c63; }
+        QPushButton#DFCurrent:enabled, QPushButton#DFConfirm { background: #513638; border-color: #996367; color: #ffdadd; }
+        QPushButton#DFCurrent:hover, QPushButton#DFConfirm:hover { background: #694044; }
+        QTreeWidget { background: #20232b; alternate-background-color: #252932;
+            border: 1px solid #393f4c; border-radius: 8px; padding: 4px;
+            selection-background-color: #354d76; selection-color: #ffffff; }
+        QTreeWidget::item { min-height: 32px; padding: 3px 8px; }
+        QHeaderView::section { background: #2b303b; color: #cbd3e2;
+            border: none; border-bottom: 1px solid #454d5d; padding: 10px 8px; font-weight: bold; }
+        QCheckBox { spacing: 9px; padding: 7px 0px; color: #c8cfdd; }
+        QCheckBox::indicator { width: 17px; height: 17px; }
+        QTextEdit { background: #20232b; border: 1px solid #414654;
+            border-radius: 8px; padding: 10px; selection-background-color: #354d76; }
+        QScrollBar:vertical { background: #20232b; width: 10px; }
+        QScrollBar::handle:vertical { background: #50596b; border-radius: 4px; min-height: 25px; }
+    ]]
+    local function metric(title,value)
+        return '<span style="font-size:12px;color:#a6b1c5">'..title..'</span><br>'..
+            '<span style="font-size:25px;font-weight:600;color:#f0f4ff">'..value..'</span>'
+    end
+    local cardStyle='QLabel { background: #272c37; border: 1px solid #3b4352; border-radius: 9px; padding: 12px 18px; }'
+    local win=disp:AddWindow({ID='DaFenQiProjectManagerV02',WindowTitle='DaFenQi · 优化媒体管理',
+        Geometry={100,100,1080,740},MinimumSize={900,650},StyleSheet=theme},ui:VGroup{Spacing=14,
+        ui:HGroup{Weight=0,Spacing=12,
+            ui:VGroup{Spacing=4,
+                ui:Label{Text='优化媒体管理',StyleSheet='font-size: 24px; font-weight: bold;'},
+                ui:Label{Text='当前项目：'..project:GetName(),StyleSheet='color: #adb8ca; font-size: 13px;'}},
+            ui:Label{Text='DaFenQi',Weight=0,StyleSheet='color: #8dafff; font-size: 16px; font-weight: bold;'}},
+        ui:HGroup{Weight=0,Spacing=12,
+            ui:Label{ID='DFProjectsStat',Text=metric('已索引项目','—'),StyleSheet=cardStyle,MinimumSize={0,82}},
+            ui:Label{ID='DFGroupsStat',Text=metric('优化媒体分组','—'),StyleSheet=cardStyle,MinimumSize={0,82}},
+            ui:Label{ID='DFBytesStat',Text=metric('占用空间 · 共用分组去重','—'),StyleSheet=cardStyle,MinimumSize={0,82}}},
+        ui:HGroup{Weight=0,Spacing=8,
+            ui:Button{ID='DFScan',Text='扫描所有项目',Weight=0,MinimumSize={160,38}},
+            ui:Label{Text='自动读取本地项目库与缓存位置',StyleSheet='color: #929fb4;'},
+            ui:Button{ID='DFLocate',Text='在 Finder 中查看',Weight=0},
+            ui:Button{ID='DFCopy',Text='复制路径',Weight=0}},
+        ui:Label{ID='DFEmpty',Text='<p style="font-size:20px;color:#dae3f5">准备好检查优化媒体</p>'..
+            '<p style="color:#9aa9c0">点击上方「扫描所有项目」，查看项目、素材和占用空间。</p>'..
+            '<p style="color:#8291a8">扫描完成前不会执行清理。</p>',Alignment={AlignHCenter=true,AlignVCenter=true},
+            StyleSheet='QLabel { background: #20232b; border: 1px solid #393f4c; border-radius: 9px; padding: 24px; }'},
+        ui:Tree{ID='DFList',ColumnCount=5,Visible=false,RootIsDecorated=true,AlternatingRowColors=true,SelectionMode='ExtendedSelection'},
+        ui:Label{ID='DFStatus',Text='尚未扫描 · 清理操作只将优化媒体移到废纸篓。',WordWrap=true,Weight=0,StyleSheet='color: #a9b6cc;'},
+        ui:CheckBox{ID='DFShared',Checked=false,Text='我已核对匹配结果，理解共享优化媒体移走后，相关项目可能需要重新生成。',Weight=0},
+        ui:HGroup{Weight=0,Spacing=8,
+            ui:Button{ID='DFCurrent',Text='清理当前项目…',Enabled=false},
+            ui:Button{ID='DFSelected',Text='清理所选…',Enabled=false},
+            ui:Button{ID='DFAll',Text='清理全部项目…',Enabled=false},
+            ui:Button{ID='DFClose',Text='关闭',Weight=0,MinimumSize={90,36}}}
     })
     local items=win:GetItems()
     local state=nil
@@ -515,11 +566,15 @@ local function main()
         items.DFCurrent.Enabled=ready;items.DFAll.Enabled=ready;items.DFSelected.Enabled=ready
     end
     local function groupPath(group) return group.scan.cache..'/OptimizedMedia/'..group.row.id end
-    local function updateTree()
-        items.DFList:Clear();bindings={}
+    local function setupHeader()
         local header=items.DFList:NewItem()
         for col,text in ipairs({'项目 / 素材','优化媒体数量','占用空间','归属状态','位置'}) do header.Text[col-1]=text end
         items.DFList:SetHeaderItem(header)
+        items.DFList.ColumnWidth[0]=260;items.DFList.ColumnWidth[1]=125;items.DFList.ColumnWidth[2]=110;items.DFList.ColumnWidth[3]=230;items.DFList.ColumnWidth[4]=420
+    end
+    setupHeader()
+    local function updateTree()
+        items.DFList:Clear();bindings={};setupHeader()
         local displayed={}
         local function addGroup(parent,group,names,status)
             local row=group.row
@@ -558,10 +613,14 @@ local function main()
             items.DFList:AddTopLevelItem(parent);bindings[#bindings+1]={item=parent,groups=unknown}
             for _,group in ipairs(unknown) do addGroup(parent,group,nil,'未归属 · 可查看位置') end
         end
-        items.DFList.ColumnWidth[0]=340;items.DFList.ColumnWidth[1]=140;items.DFList.ColumnWidth[2]=110;items.DFList.ColumnWidth[3]=240;items.DFList.ColumnWidth[4]=480
     end
     local function refresh()
         state=nil;bindings={};items.DFList:Clear();enable()
+        items.DFList.Visible=false;items.DFEmpty.Visible=true
+        items.DFEmpty.Text='<p style="font-size:20px">正在检查优化媒体…</p><p>正在读取本地项目库和缓存位置，请稍候。</p>'
+        items.DFScan.Enabled=false;items.DFScan.Text='正在扫描…'
+        items.DFProjectsStat.Text=metric('已索引项目','—');items.DFGroupsStat.Text=metric('优化媒体分组','—')
+        items.DFBytesStat.Text=metric('占用空间 · 共用分组去重','—')
         items.DFStatus.Text='正在读取项目库并检查优化媒体，请稍候…'
         local ok,result=pcall(function()
             local catalog=M.catalog(app)
@@ -580,8 +639,16 @@ local function main()
             for _,err in ipairs(catalog.errors) do value.errors[#value.errors+1]=err end
             return value
         end)
-        if not ok then items.DFStatus.Text='扫描失败：'..tostring(result);return end
+        items.DFScan.Enabled=true;items.DFScan.Text='重新扫描'
+        if not ok then
+            items.DFEmpty.Text='<p style="font-size:20px">未能完成扫描</p><p>请查看下方错误信息，确认缓存位置可访问后重试。</p>'
+            items.DFStatus.Text='扫描失败：'..tostring(result);return
+        end
         state=result;updateTree();enable()
+        items.DFProjectsStat.Text=metric('已索引项目',tostring(#state.catalog.projects))
+        items.DFGroupsStat.Text=metric('优化媒体分组',tostring(#state.groups))
+        items.DFBytesStat.Text=metric('占用空间 · 共用分组去重',M.size(state.bytes))
+        items.DFEmpty.Visible=false;items.DFList.Visible=true
         items.DFStatus.Text=string.format('已索引 %d 个项目；发现 %d 个优化媒体分组、%d 个帧文件，占用 %s。共享分组在总量中只计算一次。%s',#state.catalog.projects,#state.groups,state.files,M.size(state.bytes),#state.errors>0 and ('\n部分位置无法读取或已跳过：'..#state.errors..' 处；结果不完整。') or '')
     end
     local function selectedGroups()
@@ -619,8 +686,9 @@ local function main()
             for _,match in ipairs(group.row.matches) do labels[#labels+1]=match.project.name..'：'..table.concat(match.names,' / ') end
             preview[#preview+1]=(#labels>0 and table.concat(labels,'；') or '未确认归属')..'\n'..groupPath(group)
         end
-        local confirm=disp:AddWindow({ID='DaFenQiProjectConfirmV02',WindowTitle=title..' · 移到废纸篓',Geometry={180,180,900,520}},ui:VGroup{
-            ui:Label{Text='将 '..#groups..' 个分组（'..M.size(bytes)..'）移到 macOS 废纸篓，可恢复。',Weight=0},
+        local confirm=disp:AddWindow({ID='DaFenQiProjectConfirmV02',WindowTitle=title..' · 移到废纸篓',Geometry={180,180,900,520},StyleSheet=theme},ui:VGroup{Spacing=14,
+            ui:Label{Text='确认移到废纸篓',StyleSheet='font-size: 22px; font-weight: bold;',Weight=0},
+            ui:Label{Text='已选择 '..#groups..' 个分组 · '..M.size(bytes)..' · 可从废纸篓恢复',Weight=0},
             ui:TextEdit{ReadOnly=true,PlainText=table.concat(preview,'\n\n')},
             ui:Label{Text='项目归属来自起始时间码、帧数和帧率匹配，不是 Resolve 的直接路径映射。请核对清单；共享项目可能同时受影响。清空废纸篓前不会释放这些空间。',WordWrap=true,Weight=0},
             ui:HGroup{Weight=0,ui:Button{ID='DFCancel',Text='取消'},ui:Button{ID='DFConfirm',Text='移到废纸篓'}}
