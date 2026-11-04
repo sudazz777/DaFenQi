@@ -530,7 +530,7 @@ local function main()
     end
     local cardStyle='QLabel { background: #272c37; border: 1px solid #3b4352; border-radius: 9px; padding: 8px 14px; }'
     local win=disp:AddWindow({ID='DaFenQiProjectManagerV02',WindowTitle='DaFenQi · 优化媒体管理',
-        Geometry={100,100,1080,800},MinimumSize={900,680},StyleSheet=theme},ui:VGroup{Spacing=8,Weight=1,
+        Geometry={100,100,920,640},MinimumSize={800,560},StyleSheet=theme},ui:VGroup{Spacing=8,Weight=1,
         ui:HGroup{Weight=0,Spacing=12,
             ui:VGroup{Spacing=4,
                 ui:Label{Text='优化媒体管理',StyleSheet='font-size: 20px; font-weight: bold;'},
@@ -548,7 +548,7 @@ local function main()
         -- Keep the hint compact and the list permanently in the layout. Some
         -- Resolve builds retain the stretch space of hidden expanding labels.
         ui:Label{ID='DFEmpty',Text='点击「扫描所有项目」载入项目列表。',Weight=0,MaximumSize={16777215,26},StyleSheet='color: #96a6bf;'},
-        ui:Tree{ID='DFList',ColumnCount=5,Weight=1,MinimumSize={0,350},RootIsDecorated=true,AlternatingRowColors=true,SelectionMode='ExtendedSelection'},
+        ui:Tree{ID='DFList',ColumnCount=4,Weight=1,MinimumSize={0,220},RootIsDecorated=true,AlternatingRowColors=true,SelectionMode='ExtendedSelection'},
         ui:Label{ID='DFStatus',Text='尚未扫描 · 清理操作只将优化媒体移到废纸篓。',WordWrap=true,Weight=0,StyleSheet='color: #a9b6cc;'},
         ui:CheckBox{ID='DFShared',Checked=false,Text='我已核对匹配结果，理解共享优化媒体移走后，相关项目可能需要重新生成。',Weight=0},
         ui:HGroup{Weight=0,Spacing=8,
@@ -567,19 +567,19 @@ local function main()
     local function groupPath(group) return group.scan.cache..'/OptimizedMedia/'..group.row.id end
     local function setupHeader()
         local header=items.DFList:NewItem()
-        for col,text in ipairs({'项目 / 素材','优化媒体数量','占用空间','归属状态','位置'}) do header.Text[col-1]=text end
+        for col,text in ipairs({'项目 / 素材','优化媒体数量','占用空间','位置'}) do header.Text[col-1]=text end
         items.DFList:SetHeaderItem(header)
-        items.DFList.ColumnWidth[0]=260;items.DFList.ColumnWidth[1]=125;items.DFList.ColumnWidth[2]=110;items.DFList.ColumnWidth[3]=230;items.DFList.ColumnWidth[4]=420
+        items.DFList.ColumnWidth[0]=280;items.DFList.ColumnWidth[1]=125;items.DFList.ColumnWidth[2]=100;items.DFList.ColumnWidth[3]=330
     end
     setupHeader()
     local function updateTree()
         items.DFList:Clear();bindings={};setupHeader()
         local displayed={}
-        local function addGroup(parent,group,names,status)
+        local function addGroup(parent,group,names)
             local row=group.row
             local child=items.DFList:NewItem()
-            child.Text[0]=names or row.id;child.Text[1]=tostring(row.count)..' 帧文件';child.Text[2]=M.size(row.allocated);child.Text[3]=status
-            child.Text[4]=groupPath(group);child.ToolTip[4]=child.Text[4]
+            child.Text[0]=names or row.id;child.Text[1]=tostring(row.count)..' 帧文件';child.Text[2]=M.size(row.allocated)
+            child.Text[3]=groupPath(group);child.ToolTip[3]=child.Text[3]
             parent:AddChild(child);bindings[#bindings+1]={item=child,groups={group}}
         end
         for _,p in ipairs(state.catalog.projects) do
@@ -597,12 +597,11 @@ local function main()
             local parent=items.DFList:NewItem()
             parent.Text[0]=(p.current and '● 当前：' or '')..p.name
             parent.Text[1]=tostring(#groups)..' 个分组';parent.Text[2]=M.size(total)
-            parent.Text[3]=#groups>0 and '属性匹配 · 请核对' or '未匹配到（不代表不存在）'
-            parent.Text[4]=p.library
+            parent.Text[3]=p.library
             parent.Expanded=p.current or #groups>0
             items.DFList:AddTopLevelItem(parent);bindings[#bindings+1]={item=parent,groups=groups}
             for _,group in ipairs(groups) do
-                addGroup(parent,group,labels[group.key],#group.row.matches>1 and '多个项目匹配 · 可能共享' or '属性匹配 · 待核对')
+                addGroup(parent,group,labels[group.key])
             end
         end
         local unknown={}
@@ -610,7 +609,7 @@ local function main()
         if #unknown>0 then
             local parent=items.DFList:NewItem();parent.Text[0]='未确认归属';parent.Text[1]=#unknown..' 个分组';parent.Expanded=true
             items.DFList:AddTopLevelItem(parent);bindings[#bindings+1]={item=parent,groups=unknown}
-            for _,group in ipairs(unknown) do addGroup(parent,group,nil,'未归属 · 可查看位置') end
+            for _,group in ipairs(unknown) do addGroup(parent,group,nil) end
         end
     end
     local function refresh()
