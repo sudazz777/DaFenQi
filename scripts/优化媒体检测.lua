@@ -498,6 +498,22 @@ local function main()
         if existing.Visible then existing:Show();return end
     end
     local disp=bmd.UIDispatcher(ui)
+    -- Store only coordinates as plain data; never execute a preferences file.
+    local geometry={100,100,760,680}
+    local prefsDir=(os.getenv('HOME') or '')..'/Library/Application Support/DaFenQi'
+    local positionPath=prefsDir..'/window-position.txt'
+    local function validPosition(x,y)
+        return x and y and x==x and y==y and math.abs(x)<=65536 and math.abs(y)<=65536
+    end
+    pcall(function()
+        if not os.getenv('HOME') then return end
+        local file=io.open(positionPath,'r')
+        if not file then return end
+        local text=file:read(128) or '';file:close()
+        local x,y=text:match('^%s*([+-]?%d+)%s+([+-]?%d+)%s*$')
+        x,y=tonumber(x),tonumber(y)
+        if validPosition(x,y) then geometry[1],geometry[2]=x,y end
+    end)
     local theme=[[
         QWidget { background-color: #1c1e24; color: #e4e7ee; font-size: 13px; }
         QLabel { background: transparent; border: none; }
@@ -530,7 +546,7 @@ local function main()
     end
     local cardStyle='QLabel { background: #272c37; border: 1px solid #3b4352; border-radius: 9px; padding: 8px 14px; }'
     local win=disp:AddWindow({ID='DaFenQiProjectManagerV02',WindowTitle='DaFenQi · 优化媒体管理',
-        Geometry={100,100,920,640},MinimumSize={800,560},StyleSheet=theme},ui:VGroup{Spacing=8,Weight=1,
+        Geometry=geometry,MinimumSize={720,560},StyleSheet=theme},ui:VGroup{Spacing=8,Weight=1,
         ui:HGroup{Weight=0,Spacing=12,
             ui:VGroup{Spacing=4,
                 ui:Label{Text='优化媒体管理',StyleSheet='font-size: 20px; font-weight: bold;'},
@@ -737,8 +753,26 @@ local function main()
     end
     function win.On.DFAll.Clicked(ev) if state then move(state.groups,'清理全部项目（所有已扫描缓存位置）') end end
     function win.On.DFSelected.Clicked(ev) move(selectedGroups(),'清理所选项目 / 素材') end
-    function win.On.DFClose.Clicked(ev) win:Hide();disp:ExitLoop() end
-    function win.On.DaFenQiProjectManagerV02.Close(ev) win:Hide();disp:ExitLoop() end
+    local function closeWindow()
+        local ok,err=pcall(function()
+            if not os.getenv('HOME') then return end
+            local g=win.Geometry
+            local x,y=tonumber(g and g[1]),tonumber(g and g[2])
+            assert(validPosition(x,y),'无法读取窗口坐标。')
+            os.execute('/bin/mkdir -p '..quote(prefsDir))
+            local temp=positionPath..'.tmp'
+            local file=assert(io.open(temp,'w'),'无法保存窗口位置。')
+            local written,writeErr=file:write(string.format('%d %d\n',math.floor(x),math.floor(y)))
+            local closed,closeErr=file:close()
+            if not written or not closed then os.remove(temp);error(writeErr or closeErr or '写入位置失败。') end
+            local renamed,renameErr=os.rename(temp,positionPath)
+            if not renamed then os.remove(temp);error(renameErr) end
+        end)
+        if not ok then print('DaFenQi：窗口位置未保存：'..tostring(err)) end
+        win:Hide();disp:ExitLoop()
+    end
+    function win.On.DFClose.Clicked(ev) closeWindow() end
+    function win.On.DaFenQiProjectManagerV02.Close(ev) closeWindow() end
     win:Show();disp:RunLoop();win:Hide()
 end
 local ok,err=pcall(main)
