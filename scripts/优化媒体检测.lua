@@ -502,7 +502,7 @@ local function main()
         QWidget { background-color: #1c1e24; color: #e4e7ee; font-size: 13px; }
         QLabel { background: transparent; border: none; }
         QPushButton { background: #2b2e38; border: 1px solid #414654;
-            border-radius: 7px; padding: 8px 15px; min-height: 18px; }
+            border-radius: 7px; padding: 6px 12px; min-height: 16px; }
         QPushButton:hover { background: #363c4a; border-color: #64748b; }
         QPushButton:pressed { background: #202b3d; }
         QPushButton:disabled { color: #7c8494; background: #252830; border-color: #333844; }
@@ -514,10 +514,10 @@ local function main()
         QTreeWidget { background: #20232b; alternate-background-color: #252932;
             border: 1px solid #393f4c; border-radius: 8px; padding: 4px;
             selection-background-color: #354d76; selection-color: #ffffff; }
-        QTreeWidget::item { min-height: 32px; padding: 3px 8px; }
+        QTreeWidget::item { min-height: 23px; padding: 2px 7px; }
         QHeaderView::section { background: #2b303b; color: #cbd3e2;
-            border: none; border-bottom: 1px solid #454d5d; padding: 10px 8px; font-weight: bold; }
-        QCheckBox { spacing: 9px; padding: 7px 0px; color: #c8cfdd; }
+            border: none; border-bottom: 1px solid #454d5d; padding: 6px 7px; font-weight: bold; }
+        QCheckBox { spacing: 9px; padding: 3px 0px; color: #c8cfdd; }
         QCheckBox::indicator { width: 17px; height: 17px; }
         QTextEdit { background: #20232b; border: 1px solid #414654;
             border-radius: 8px; padding: 10px; selection-background-color: #354d76; }
@@ -525,38 +525,37 @@ local function main()
         QScrollBar::handle:vertical { background: #50596b; border-radius: 4px; min-height: 25px; }
     ]]
     local function metric(title,value)
-        return '<span style="font-size:12px;color:#a6b1c5">'..title..'</span><br>'..
-            '<span style="font-size:25px;font-weight:600;color:#f0f4ff">'..value..'</span>'
+        return '<span style="font-size:12px;color:#a6b1c5">'..title..'</span>&nbsp;&nbsp; '..
+            '<span style="font-size:20px;font-weight:600;color:#f0f4ff">'..value..'</span>'
     end
-    local cardStyle='QLabel { background: #272c37; border: 1px solid #3b4352; border-radius: 9px; padding: 12px 18px; }'
+    local cardStyle='QLabel { background: #272c37; border: 1px solid #3b4352; border-radius: 9px; padding: 8px 14px; }'
     local win=disp:AddWindow({ID='DaFenQiProjectManagerV02',WindowTitle='DaFenQi · 优化媒体管理',
-        Geometry={100,100,1080,740},MinimumSize={900,650},StyleSheet=theme},ui:VGroup{Spacing=14,
+        Geometry={100,100,1080,800},MinimumSize={900,680},StyleSheet=theme},ui:VGroup{Spacing=8,Weight=1,
         ui:HGroup{Weight=0,Spacing=12,
             ui:VGroup{Spacing=4,
-                ui:Label{Text='优化媒体管理',StyleSheet='font-size: 24px; font-weight: bold;'},
+                ui:Label{Text='优化媒体管理',StyleSheet='font-size: 20px; font-weight: bold;'},
                 ui:Label{Text='当前项目：'..project:GetName(),StyleSheet='color: #adb8ca; font-size: 13px;'}},
             ui:Label{Text='DaFenQi',Weight=0,StyleSheet='color: #8dafff; font-size: 16px; font-weight: bold;'}},
         ui:HGroup{Weight=0,Spacing=12,
-            ui:Label{ID='DFProjectsStat',Text=metric('已索引项目','—'),StyleSheet=cardStyle,MinimumSize={0,82}},
-            ui:Label{ID='DFGroupsStat',Text=metric('优化媒体分组','—'),StyleSheet=cardStyle,MinimumSize={0,82}},
-            ui:Label{ID='DFBytesStat',Text=metric('占用空间 · 共用分组去重','—'),StyleSheet=cardStyle,MinimumSize={0,82}}},
+            ui:Label{ID='DFProjectsStat',Text=metric('已索引项目','—'),StyleSheet=cardStyle,MinimumSize={0,48},MaximumSize={16777215,56}},
+            ui:Label{ID='DFGroupsStat',Text=metric('优化媒体分组','—'),StyleSheet=cardStyle,MinimumSize={0,48},MaximumSize={16777215,56}},
+            ui:Label{ID='DFBytesStat',Text=metric('占用空间 · 共用分组去重','—'),StyleSheet=cardStyle,MinimumSize={0,48},MaximumSize={16777215,56}}},
         ui:HGroup{Weight=0,Spacing=8,
-            ui:Button{ID='DFScan',Text='扫描所有项目',Weight=0,MinimumSize={160,38}},
+            ui:Button{ID='DFScan',Text='扫描所有项目',Weight=0,MinimumSize={145,32}},
             ui:Label{Text='自动读取本地项目库与缓存位置',StyleSheet='color: #929fb4;'},
             ui:Button{ID='DFLocate',Text='在 Finder 中查看',Weight=0},
             ui:Button{ID='DFCopy',Text='复制路径',Weight=0}},
-        ui:Label{ID='DFEmpty',Text='<p style="font-size:20px;color:#dae3f5">准备好检查优化媒体</p>'..
-            '<p style="color:#9aa9c0">点击上方「扫描所有项目」，查看项目、素材和占用空间。</p>'..
-            '<p style="color:#8291a8">扫描完成前不会执行清理。</p>',Alignment={AlignHCenter=true,AlignVCenter=true},
-            StyleSheet='QLabel { background: #20232b; border: 1px solid #393f4c; border-radius: 9px; padding: 24px; }'},
-        ui:Tree{ID='DFList',ColumnCount=5,Visible=false,RootIsDecorated=true,AlternatingRowColors=true,SelectionMode='ExtendedSelection'},
+        -- Keep the hint compact and the list permanently in the layout. Some
+        -- Resolve builds retain the stretch space of hidden expanding labels.
+        ui:Label{ID='DFEmpty',Text='点击「扫描所有项目」载入项目列表。',Weight=0,MaximumSize={16777215,26},StyleSheet='color: #96a6bf;'},
+        ui:Tree{ID='DFList',ColumnCount=5,Weight=1,MinimumSize={0,350},RootIsDecorated=true,AlternatingRowColors=true,SelectionMode='ExtendedSelection'},
         ui:Label{ID='DFStatus',Text='尚未扫描 · 清理操作只将优化媒体移到废纸篓。',WordWrap=true,Weight=0,StyleSheet='color: #a9b6cc;'},
         ui:CheckBox{ID='DFShared',Checked=false,Text='我已核对匹配结果，理解共享优化媒体移走后，相关项目可能需要重新生成。',Weight=0},
         ui:HGroup{Weight=0,Spacing=8,
             ui:Button{ID='DFCurrent',Text='清理当前项目…',Enabled=false},
             ui:Button{ID='DFSelected',Text='清理所选…',Enabled=false},
             ui:Button{ID='DFAll',Text='清理全部项目…',Enabled=false},
-            ui:Button{ID='DFClose',Text='关闭',Weight=0,MinimumSize={90,36}}}
+            ui:Button{ID='DFClose',Text='关闭',Weight=0,MinimumSize={90,30}}}
     })
     local items=win:GetItems()
     local state=nil
@@ -616,8 +615,8 @@ local function main()
     end
     local function refresh()
         state=nil;bindings={};items.DFList:Clear();enable()
-        items.DFList.Visible=false;items.DFEmpty.Visible=true
-        items.DFEmpty.Text='<p style="font-size:20px">正在检查优化媒体…</p><p>正在读取本地项目库和缓存位置，请稍候。</p>'
+        setupHeader()
+        items.DFEmpty.Text='正在读取项目库和缓存位置，请稍候…'
         items.DFScan.Enabled=false;items.DFScan.Text='正在扫描…'
         items.DFProjectsStat.Text=metric('已索引项目','—');items.DFGroupsStat.Text=metric('优化媒体分组','—')
         items.DFBytesStat.Text=metric('占用空间 · 共用分组去重','—')
@@ -641,14 +640,14 @@ local function main()
         end)
         items.DFScan.Enabled=true;items.DFScan.Text='重新扫描'
         if not ok then
-            items.DFEmpty.Text='<p style="font-size:20px">未能完成扫描</p><p>请查看下方错误信息，确认缓存位置可访问后重试。</p>'
+            items.DFEmpty.Text='扫描未完成，请检查下方错误信息后重试。'
             items.DFStatus.Text='扫描失败：'..tostring(result);return
         end
         state=result;updateTree();enable()
         items.DFProjectsStat.Text=metric('已索引项目',tostring(#state.catalog.projects))
         items.DFGroupsStat.Text=metric('优化媒体分组',tostring(#state.groups))
         items.DFBytesStat.Text=metric('占用空间 · 共用分组去重',M.size(state.bytes))
-        items.DFEmpty.Visible=false;items.DFList.Visible=true
+        items.DFEmpty.Text='项目列表 · '..#state.catalog.projects..' 个项目 · 可展开项目查看素材，按住 Command 多选。'
         items.DFStatus.Text=string.format('已索引 %d 个项目；发现 %d 个优化媒体分组、%d 个帧文件，占用 %s。共享分组在总量中只计算一次。%s',#state.catalog.projects,#state.groups,state.files,M.size(state.bytes),#state.errors>0 and ('\n部分位置无法读取或已跳过：'..#state.errors..' 处；结果不完整。') or '')
     end
     local function selectedGroups()
