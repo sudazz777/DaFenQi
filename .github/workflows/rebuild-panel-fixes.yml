@@ -23,7 +23,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y -qq lua5.4 fonts-noto-cjk
+          sudo apt-get install -y -qq lua5.4 fonts-noto-cjk libegl1 libgl1 libxkbcommon0
           python3 -m pip install --disable-pip-version-check 'PySide6-Essentials==6.10.1'
           python3 -m py_compile 'scripts/SRT 转普通文本.py' 'scripts/字幕样式预设.py'
           luac -p 'scripts/优化媒体检测.lua'
