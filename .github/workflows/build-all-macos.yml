@@ -100,8 +100,8 @@ jobs:
                                           capture_output=True, encoding="utf-8", errors="backslashreplace")
                   assert (result.returncode != 0) == fail, (action, result.stdout, result.stderr)
                   assert not result.stderr.strip(), (action, result.stdout, result.stderr)
-              assert len(result.stdout.strip()) > 0
-              assert reason in result.stdout, (action, result.stdout, result.stderr)
+                  assert len(result.stdout.strip()) > 0
+                  assert reason in result.stdout, (action, result.stdout, result.stderr)
                   assert not (utility / ".dafenqi-all.lock").exists()
           
               launch(remove_name)
