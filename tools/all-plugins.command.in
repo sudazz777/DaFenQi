@@ -94,7 +94,7 @@ if [[ "$operation" == install ]]; then
     for name in "${install_files[@]}"; do
         payload="$bundle_dir/scripts/$name"
         [[ -f "$payload" && ! -L "$payload" && -s "$payload" ]] ||
-            fail "缺少插件脚本 $name。请完整解压 ZIP 后再运行。"
+            fail "缺少插件脚本 ${name}。请完整解压 ZIP 后再运行。"
     done
     mkdir -p "$scripts_dir" || fail '无法创建 Resolve 用户脚本目录。'
 elif [[ ! -d "$scripts_dir" ]]; then
@@ -127,19 +127,19 @@ if [[ "$operation" == install ]]; then
             continue
         fi
         cp "$payload" "$stage_dir/$name" && chmod 644 "$stage_dir/$name" && cmp -s "$payload" "$stage_dir/$name" ||
-            fail "无法复制或校验 $name。"
+            fail "无法复制或校验 ${name}。"
         planned+=("$name")
     done
     for name in "${legacy_files[@]}" "${planned[@]}"; do
         if [[ -n "$name" && -f "$scripts_dir/$name" ]]; then
-            mv "$scripts_dir/$name" "$saved_dir/$name" || fail "无法备份 $name。"
+            mv "$scripts_dir/$name" "$saved_dir/$name" || fail "无法备份 ${name}。"
             backup_count=$((backup_count + 1))
         fi
     done
     for name in "${planned[@]}"; do
         [[ -n "$name" ]] || continue
         mv -n "$stage_dir/$name" "$scripts_dir/$name" && [[ ! -e "$stage_dir/$name" ]] ||
-            fail "无法安装 $name。请检查脚本目录是否正在被其他安装程序使用。"
+            fail "无法安装 ${name}。请检查脚本目录是否正在被其他安装程序使用。"
     done
     title='安装完成'
     message='全部插件已就绪。重启 DaVinci Resolve Studio 后，在「工作区 → 脚本 → Utility」中打开。'
@@ -156,7 +156,7 @@ else
             mkdir -p "$trash_root" || fail '无法访问废纸篓。'
             saved_dir="$(mktemp -d "$trash_root/DaFenQi.XXXXXX")" || fail '无法在废纸篓创建恢复目录。'
         fi
-        mv "$scripts_dir/$name" "$saved_dir/$name" || fail "无法删除 $name。"
+        mv "$scripts_dir/$name" "$saved_dir/$name" || fail "无法删除 ${name}。"
     done
     if [[ -n "$saved_dir" ]]; then
         title='删除完成'

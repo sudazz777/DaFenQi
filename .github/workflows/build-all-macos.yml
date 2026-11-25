@@ -93,13 +93,15 @@ jobs:
                   assert isolated != source and "$HOME" not in isolated
                   path.write_text(isolated, encoding="utf-8")
           
-              def launch(action, *, fail=False, failure=""):
+              def launch(action, *, fail=False, failure="", reason=""):
                   env = dict(os.environ, DAFENQI_TEST_ROOT=str(root),
                              DAFENQI_TEST_MOVE=str(wrapper), DAFENQI_TEST_FAILURE=failure)
                   result = subprocess.run(["/bin/bash", str(bundle / action)], env=env,
-                                          capture_output=True, text=True)
+                                          capture_output=True, encoding="utf-8", errors="backslashreplace")
                   assert (result.returncode != 0) == fail, (action, result.stdout, result.stderr)
-                  assert len(result.stdout.strip()) > 0
+                  assert not result.stderr.strip(), (action, result.stdout, result.stderr)
+              assert len(result.stdout.strip()) > 0
+              assert reason in result.stdout, (action, result.stdout, result.stderr)
                   assert not (utility / ".dafenqi-all.lock").exists()
           
               launch(remove_name)
@@ -121,7 +123,7 @@ jobs:
           
               last_payload = bundle / "scripts" / names[-1]
               last_payload.unlink()
-              launch(install_name, fail=True)
+              launch(install_name, fail=True, reason="缺少插件脚本")
               assert all((utility / name).read_bytes() == data for name, data in original.items())
               last_payload.write_bytes(payloads[names[-1]])
           
