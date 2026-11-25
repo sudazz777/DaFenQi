@@ -3,7 +3,7 @@ name: Verify and build the dark subtitle style preset panel
 on:
   push:
     branches: [main]
-    paths: [.github/workflows/rebuild-dark-presets.yml]
+    paths: [.github/workflows/rebuild-dark-preview.yml]
 
 permissions:
   contents: write
@@ -282,7 +282,7 @@ jobs:
           dialog.setWindowTitle("字幕样式预设")
           dialog.resize(690, 650)
           layout = QVBoxLayout(dialog)
-          layout.setSpacing(10)
+          layout.setSpacing(8)
           layout.setContentsMargins(12, 12, 12, 12)
           
           def label(value, style=None):
@@ -320,7 +320,7 @@ jobs:
           row((label("当前项目：访谈剪辑", "CAPTION_STYLE"), 1), (button("刷新项目"), 0))
           combo = control("套用目标", "字幕轨", ("普通文本",))
           hint = label("选择要保存或套用样式的字幕轨。", "CAPTION_STYLE")
-          hint.setMinimumHeight(34)
+          hint.setMinimumHeight(20)
           layout.addWidget(hint)
           control("时间线", "访谈精剪")
           control("轨道", "ST1 · 中文字幕")
@@ -331,7 +331,7 @@ jobs:
           tree.setRootIsDecorated(False)
           tree.setAlternatingRowColors(True)
           tree.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-          tree.setMinimumHeight(140)
+          tree.setMinimumHeight(170)
           for column, width in enumerate((183, 200, 132)):
               tree.setColumnWidth(column, width)
           for name, source, font in (
@@ -365,7 +365,7 @@ jobs:
           
           status = Status()
           status.setReadOnly(True)
-          status.setMinimumHeight(70)
+          status.setMinimumHeight(58)
           status.setMaximumHeight(96)
           scope["set_panel_status"](status, "跨类型时转换字体及可读取的位置。套用字幕轨样式会覆盖目标时间线。")
           layout.addWidget(status)
@@ -382,6 +382,7 @@ jobs:
               field = style.subControlRect(QStyle.ComplexControl.CC_ComboBox, options, QStyle.SubControl.SC_ComboBoxEditField, combo)
               assert combo.rect().contains(rect) and field.right() < rect.left(), (field, rect)
               assert status.verticalScrollBar().maximum() == 0
+              assert tree.viewport().rect().contains(tree.visualItemRect(tree.topLevelItem(2)))
               pixmap = dialog.grab()
               assert not pixmap.isNull() and pixmap.width() >= 690
               picture = pixmap.toImage()
@@ -393,8 +394,3 @@ jobs:
               for start in range(0, len(encoded), 3000):
                   print("PREVIEW_JPG " + encoded[start:start + 3000])
           PY
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: subtitle-style-dark-preview
-          path: /tmp/subtitle-style-dark-preview.png
-          if-no-files-found: error

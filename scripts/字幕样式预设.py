@@ -787,6 +787,20 @@ QTreeWidget::item:selected, QTreeWidget::item:selected:!active {
     background: #654692;
     color: #ffffff;
 }
+QScrollBar:vertical, QScrollBar:horizontal {
+    background: rgba(29, 22, 52, 156);
+    border: none;
+    border-radius: 4px;
+    margin: 0;
+}
+QScrollBar:vertical { width: 8px; }
+QScrollBar:horizontal { height: 8px; }
+QScrollBar::handle { background: #8069a8; border-radius: 4px; }
+QScrollBar::handle:hover { background: #a98bdb; }
+QScrollBar::handle:vertical { min-height: 24px; }
+QScrollBar::handle:horizontal { min-width: 24px; }
+QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
+QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 QTreeWidget QHeaderView::section {
     padding: 6px 7px;
     color: #e5daff;
@@ -882,7 +896,7 @@ def show_panel(resolve_app, fusion_app, host):
         {"ID": WINDOW_ID, "WindowTitle": "字幕样式预设",
          "Geometry": [200, 180, 690, 650], "MinimumSize": [560, 570],
          "StyleSheet": panel_style(assets.name)},
-        ui.VGroup({"Spacing": 10}, [
+        ui.VGroup({"Spacing": 8}, [
             ui.Label({"Text": "字幕样式预设", "StyleSheet": HEADING_STYLE, "Weight": 0}),
             ui.Label({"Text": "在不同项目中，为字幕轨和普通文本套用同一套预设。",
                       "StyleSheet": CAPTION_STYLE, "WordWrap": True, "Weight": 0}),
@@ -896,7 +910,7 @@ def show_panel(resolve_app, fusion_app, host):
                 ui.ComboBox({"ID": "mode"}),
             ]),
             ui.Label({"ID": "target_hint", "WordWrap": True, "StyleSheet": CAPTION_STYLE,
-                      "MinimumSize": [0, 34], "Weight": 0}),
+                      "MinimumSize": [0, 20], "Weight": 0}),
             ui.HGroup({"Weight": 0, "Spacing": 10}, [
                 ui.Label({"Text": "时间线", "MinimumSize": [68, 0], "Weight": 0}),
                 ui.ComboBox({"ID": "timeline", "Enabled": bool(timelines)}),
@@ -911,7 +925,7 @@ def show_panel(resolve_app, fusion_app, host):
             ]),
             ui.Tree({"ID": "presets", "ColumnCount": 3, "RootIsDecorated": False,
                      "AlternatingRowColors": True, "UniformRowHeights": True,
-                     "SelectionMode": "SingleSelection", "MinimumSize": [0, 140], "Weight": 1,
+                     "SelectionMode": "SingleSelection", "MinimumSize": [0, 170], "Weight": 1,
                      "Events": {"CurrentItemChanged": True, "ItemClicked": True}}),
             ui.Label({"ID": "preview", "TextFormat": "RichText", "StyleSheet": PREVIEW_STYLE,
                       "WordWrap": True, "MinimumSize": [0, 40], "Weight": 0}),
@@ -922,7 +936,7 @@ def show_panel(resolve_app, fusion_app, host):
                 ui.Button({"ID": "rename", "Text": "重命名", "Enabled": False, "Weight": 0}),
             ]),
             ui.TextEdit({"ID": "status", "ReadOnly": True,
-                         "MinimumSize": [0, 70], "MaximumSize": [16777215, 96], "Weight": 0}),
+                         "MinimumSize": [0, 58], "MaximumSize": [16777215, 96], "Weight": 0}),
             ui.HGroup({"Weight": 0, "Spacing": 8}, [
                 ui.Button({"ID": "close", "Text": "关闭", "Weight": 0}),
                 ui.HGap(0, 1),
