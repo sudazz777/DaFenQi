@@ -382,7 +382,8 @@ def encode_message(field, value):
     return encode_varint(field * 8 + 2) + encode_varint(len(value)) + value
 
 
-NATIVE_EFFECTS = {48, 16, 56, 4}
+STYLE_SECTIONS = {56: ("描边", 4), 16: ("阴影", 2)}
+NATIVE_EFFECTS = {48, 4} | STYLE_SECTIONS.keys()
 PRIMARY_EFFECT = {"subtitle": 136, "text": 48}
 
 
@@ -599,6 +600,51 @@ def style_position(parameter):
     return vector
 
 
+def replace_effect_records(records, replacements):
+    pending = dict(replacements)
+    for field, value, raw in records:
+        effect_id = checked_value(value, 1) if field == 1 else None
+        if effect_id not in pending:
+            yield raw
+            continue
+        replacement = pending.pop(effect_id)
+        if replacement is not None:
+            yield encode_message(1, replacement)
+    for replacement in pending.values():
+        if replacement is not None:
+            yield encode_message(1, replacement)
+
+
+def section_selector(effect):
+    selectors = [value for field, value, _ in message_fields(effect) if field == 7]
+    if len(selectors) > 1 or (selectors and not isinstance(selectors[0], int)):
+        raise ValueError("无法确认样式效果的格式。")
+    return selectors[0] if selectors else None
+
+
+def convert_section(section, target_section, target_kind, label, text_selector):
+    # Resolve uses the same shadow and stroke effect types for both objects.
+    # SRT 转普通文本 uses these section selectors when building a native Text title.
+    if section is None:
+        return None
+    fields = list(message_fields(section))
+    selector = section_selector(section)
+    if fields[0][0] != 1:
+        raise ValueError(f"无法确认{label}的效果格式。")
+    if target_kind == "text":
+        target_selector = text_selector
+    else:
+        if selector != text_selector:
+            raise ValueError(f"无法识别普通文本的{label}设置。")
+        if target_section is None:
+            raise ValueError(f"请在目标字幕轨的检查器中先设置一次{label}，再套用预设。")
+        target_selector = section_selector(target_section)
+    header = fields[0][2]
+    if target_selector is not None:
+        header += encode_varint(7 << 3) + encode_varint(target_selector)
+    return header + b"".join(raw for field, _, raw in fields[1:] if field != 7)
+
+
 def convert_style(source_blob, source_kind, target_blob, target_kind):
     if not target_blob:
         raise ValueError("目标还没有可转换的样式。请在检查器设置并保存一个字体后再套用。")
@@ -617,11 +663,18 @@ def convert_style(source_blob, source_kind, target_blob, target_kind):
             style_position(target_position)
             updated = with_parameter_value(updated, target_position, 7, style_position(source_position))
             fields.append("位置")
+        replacements = {effect_id: updated}
+        for section_id, (label, text_selector) in STYLE_SECTIONS.items():
+            source_section = source_effects.get(section_id)
+            target_section = target_effects.get(section_id)
+            if source_section is None and target_section is None:
+                continue
+            replacements[section_id] = convert_section(source_section, target_section, target_kind,
+                                                       label, text_selector)
+            fields.append(label)
     except (KeyError, TypeError, ValueError, struct.error) as error:
         raise ValueError(f"无法在两种样式之间转换。{error}") from error
-    return title_effect_blob(encode_message(1, updated)
-                             if field == 1 and value == target else raw
-                             for field, value, raw in records), fields
+    return title_effect_blob(replace_effect_records(records, replacements)), fields
 
 
 def capture_title_style(blob):
@@ -638,16 +691,9 @@ def apply_title_blob(target_blob, style_blob):
     _, text = text_span(rich_document(target[48])[-1])
     replacement = dict(style)
     replacement[48] = with_title_text(style[48], text)
-    result = []
-    for field, value, raw in records:
-        key = checked_value(value, 1) if field == 1 else None
-        if key in NATIVE_EFFECTS:
-            if key in replacement:
-                result.append(encode_message(1, replacement.pop(key)))
-        else:
-            result.append(raw)
-    result.extend(encode_message(1, value) for value in replacement.values())
-    return title_effect_blob(result)
+    for effect_id in NATIVE_EFFECTS - style.keys():
+        replacement[effect_id] = None
+    return title_effect_blob(replace_effect_records(records, replacement))
 
 
 def read_title_blob(resolve_app, timeline, target, path):
@@ -733,14 +779,16 @@ def apply_selected_title_style(resolve_app, project, timeline, target, preset):
 PANEL_STYLE = """
 QWidget { color: #f2efff; font-size: 13px; }
 [objectName="@WINDOW_ID@"], QDialog, QMainWindow {
-    background: qlineargradient(x1:0, y1:0.11, x2:1, y2:0.68,
-        stop:0 #4b2273, stop:0.30 #36245f, stop:0.64 #23244e, stop:1 #161a35);
+    background: qradialgradient(cx:0.14, cy:0.28, radius:1.03, fx:0.09, fy:0.24,
+        stop:0 #602893, stop:0.20 #4f2584, stop:0.46 #35256c, stop:0.73 #23234f, stop:1 #171733);
 }
 QLabel { background: transparent; border: none; }
 QComboBox, QLineEdit, QPushButton {
     background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0 rgba(184, 159, 255, 45), stop:1 rgba(35, 23, 65, 126));
-    border: 1px solid #74619b;
+        stop:0 rgba(224, 204, 255, 56), stop:0.30 rgba(169, 142, 249, 40),
+        stop:1 rgba(27, 18, 58, 133));
+    border: 1px solid rgba(188, 153, 249, 111);
+    border-top-color: rgba(219, 191, 255, 150);
     border-radius: 10px;
     padding: 5px 11px;
     min-height: 19px;
@@ -774,9 +822,10 @@ QComboBox QAbstractItemView {
 }
 QTreeWidget {
     background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-        stop:0 rgba(40, 25, 69, 196), stop:1 rgba(21, 25, 49, 223));
+        stop:0 rgba(47, 27, 88, 159), stop:1 rgba(23, 21, 52, 194));
     alternate-background-color: rgba(151, 127, 217, 25);
-    border: 1px solid #6d5a92;
+    border: 1px solid rgba(184, 154, 235, 115);
+    border-top-color: rgba(213, 181, 255, 151);
     border-radius: 12px;
     padding: 4px;
     outline: 0;
@@ -784,7 +833,7 @@ QTreeWidget {
 QTreeWidget::item { min-height: 30px; padding: 3px 7px; border: none; }
 QTreeWidget::item:hover { background: #473568; }
 QTreeWidget::item:selected, QTreeWidget::item:selected:!active {
-    background: #654692;
+    background: #6740a0;
     color: #ffffff;
 }
 QScrollBar:vertical, QScrollBar:horizontal {
@@ -804,7 +853,7 @@ QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 QTreeWidget QHeaderView::section {
     padding: 6px 7px;
     color: #e5daff;
-    background: #43325f;
+    background: #46316e;
     border: none;
     border-bottom: 1px solid #746197;
 }
@@ -815,11 +864,12 @@ SECTION_STYLE = "color: #e9ddff; font-weight: bold;"
 PREVIEW_STYLE = """
 QLabel {
     color: #fcf8ff;
-    border: 1px solid #856bae;
+    border: 1px solid rgba(211, 160, 255, 130);
+    border-top-color: rgba(232, 194, 255, 156);
     border-radius: 11px;
     padding: 7px 10px;
     background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-        stop:0 rgba(137, 77, 194, 146), stop:0.65 rgba(90, 65, 153, 139),
+        stop:0 rgba(147, 68, 224, 145), stop:0.65 rgba(89, 66, 174, 126),
         stop:1 rgba(54, 58, 117, 167));
 }
 """
@@ -1154,11 +1204,11 @@ def show_panel(resolve_app, fusion_app, host):
         if load_error:
             set_panel_status(status, f"无法读取预设：{load_error}", "error")
         elif text_mode():
-            set_panel_status(status, "可在时间线副本套用预设。跨类型时转换字体及可读取的位置。")
+            set_panel_status(status, "可在时间线副本套用预设。跨类型可套用字体、描边、阴影及可读取的位置。")
         elif not timelines:
             set_panel_status(status, "当前项目没有含字幕轨的时间线。")
         else:
-            set_panel_status(status, "跨类型时转换字体及可读取的位置。套用字幕轨样式会覆盖目标时间线。")
+            set_panel_status(status, "跨类型可套用字体、描边、阴影及可读取的位置。套用字幕轨样式会覆盖目标时间线。")
 
     def refresh_project(_):
         nonlocal project, timelines, presets, load_error
