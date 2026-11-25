@@ -1,0 +1,62 @@
+name: Publish three Resolve plugins and remove merged branch
+
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/publish-resolve-plugins.yml]
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Package and publish the three independent downloads
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          assets="$(mktemp -d)"
+          cp dist/DaFenQi-macOS.zip "$assets/optimized-media-macos.zip"
+          zip -j "$assets/srt-to-plain-text.zip" 'scripts/SRT 转普通文本.py'
+          zip -j "$assets/srt-subtitle-style-presets.zip" 'scripts/SRT 字幕样式预设.py'
+          for asset in "$assets"/*.zip; do unzip -t "$asset"; done
+          cat > "$assets/notes.md" <<'NOTES'
+          三个插件各自独立，下载需要的安装包即可。
+
+          | 插件 | 下载与安装 |
+          | --- | --- |
+          | 优化媒体检测 | `optimized-media-macos.zip`。解压后在 macOS 双击「一键安装.command」。 |
+          | SRT 转普通文本 | `srt-to-plain-text.zip`。解压后将「SRT 转普通文本.py」放到 Resolve 的用户脚本目录。 |
+          | SRT 字幕样式预设 | `srt-subtitle-style-presets.zip`。解压后将「SRT 字幕样式预设.py」放到 Resolve 的用户脚本目录。 |
+
+          macOS 用户脚本目录：`~/Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion/Scripts/Utility/`。安装后重启 Resolve Studio，从「工作区 → 脚本 → Utility」打开所需插件。
+          NOTES
+          gh release create v1.0.0 \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title 'DaFenQi · 三个独立插件' --notes-file "$assets/notes.md" \
+            "$assets/optimized-media-macos.zip#优化媒体检测（macOS 安装包）" \
+            "$assets/srt-to-plain-text.zip#SRT 转普通文本" \
+            "$assets/srt-subtitle-style-presets.zip#SRT 字幕样式预设"
+  remove-merged-branch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+      - name: Delete the old branch only if its verified head is merged
+        shell: bash
+        run: |
+          set -euo pipefail
+          ref=refs/heads/codex/optimized-media-diagnostic
+          old=9c520312036112908cebaf5e81799eeb30a0889d
+          remote="$(git ls-remote origin "$ref")"
+          if [[ -z "$remote" ]]; then exit 0; fi
+          [[ "${remote%%$'\t'*}" == "$old" ]]
+          git merge-base --is-ancestor "$old" "$GITHUB_SHA"
+          git push --force-with-lease="$ref:$old" origin ":$ref"
