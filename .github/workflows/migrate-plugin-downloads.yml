@@ -1,0 +1,73 @@
+name: Move plugin downloads to the repository homepage
+
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/migrate-plugin-downloads.yml]
+
+permissions:
+  contents: write
+
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Verify the archives and migrate the homepage
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          assets="$(mktemp -d)"
+          gh release download v1.1.0 --repo "$GITHUB_REPOSITORY" --dir "$assets" --pattern 'optimized-media-macos.zip' --pattern 'srt-to-plain-text.zip' --pattern 'srt-subtitle-style-presets.zip'
+          (
+            cd "$assets"
+            sha256sum --check <<'SUMS'
+          9c7f3b7b055de27d14bee8e3214065dfb4dcb3c5073c52e2db39b8740796faf1  optimized-media-macos.zip
+          12e58a1260e9f275fd4673a277514805311e99a17f0fb491b705bf78aec12aa3  srt-to-plain-text.zip
+          69e9793469718561553e58ad2d1367f6585c88747496b37de74470093bb81fda  srt-subtitle-style-presets.zip
+          SUMS
+          )
+          unzip -t "$assets/optimized-media-macos.zip"
+          cp "$assets/optimized-media-macos.zip" "dist/DaFenQi-macOS.zip"
+          unzip -t "$assets/srt-to-plain-text.zip"
+          cp "$assets/srt-to-plain-text.zip" "dist/srt-to-plain-text.zip"
+          unzip -t "$assets/srt-subtitle-style-presets.zip"
+          cp "$assets/srt-subtitle-style-presets.zip" "dist/srt-subtitle-style-presets.zip"
+          cat > README.md <<'README'
+          ## 插件下载
+          
+          - [优化媒体检测](https://github.com/sudazz777/DaFenQi/raw/refs/heads/main/dist/DaFenQi-macOS.zip)
+          - [SRT 转普通文本](https://github.com/sudazz777/DaFenQi/raw/refs/heads/main/dist/srt-to-plain-text.zip)
+          - [字幕样式预设](https://github.com/sudazz777/DaFenQi/raw/refs/heads/main/dist/srt-subtitle-style-presets.zip)
+          README
+          cat > AGENTS.md <<'AGENTS'
+          # 仓库协作约定
+          
+          - 用户要求后续默认直接在仓库默认分支 `main` 上更新和发布，不另建 `codex/*` 分支或 PR，除非用户另有要求。
+          - 安装包放在 `main` 的 `dist/`，只通过仓库首页 README 的三个直达链接提供下载。后续版本直接更新这三个 ZIP，不创建 GitHub Releases。
+          - 修改优化媒体检测安装包内文件后，运行 `python3 tools/package_macos.py dist/DaFenQi-macOS.zip`。更新 SRT 插件后，运行 `python3 tools/package_srt_macos.py dist`。
+          - 面向用户的安装、卸载文件使用中文名称，安装说明与它们放在同一目录。
+          AGENTS
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- README.md AGENTS.md dist/DaFenQi-macOS.zip dist/srt-to-plain-text.zip dist/srt-subtitle-style-presets.zip
+          git commit -m 'Serve all three plugin downloads from the main branch homepage'
+          git push origin HEAD:refs/heads/main
+          sha="$(git rev-parse HEAD)"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$sha"
+          for file in DaFenQi-macOS.zip srt-to-plain-text.zip srt-subtitle-style-presets.zip; do
+            gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/dist/$file?ref=main" > "$assets/current-$file"
+            cmp "dist/$file" "$assets/current-$file"
+          done
+      - name: Move published releases back to drafts
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for id in 457754819 457746617 457741679 457733439; do
+            result="$(gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -F draft=true --jq .draft)"
+            test "$result" = true
+          done
