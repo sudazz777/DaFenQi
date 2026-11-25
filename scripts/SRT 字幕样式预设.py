@@ -277,6 +277,54 @@ def apply_style(resolve_app, project, timeline, index, preset):
             pool.SetCurrentFolder(previous_bin)
 
 
+PANEL_STYLE = """
+QWidget { background-color: #1d2027; color: #ecf0f7; font-size: 13px; }
+QLabel { background: transparent; border: none; }
+QComboBox, QLineEdit, QPushButton {
+    background: #292e3a;
+    border: 1px solid #424c60;
+    border-radius: 7px;
+    padding: 6px 11px;
+    min-height: 19px;
+}
+QComboBox:hover, QLineEdit:focus, QPushButton:hover { border-color: #8297bf; }
+QPushButton:pressed { background: #222a39; }
+QComboBox:disabled, QLineEdit:disabled, QPushButton:disabled {
+    color: #8390a5;
+    background: #252932;
+    border-color: #373f50;
+}
+QComboBox QAbstractItemView {
+    background: #292e3a;
+    color: #ecf0f7;
+    selection-background-color: #354d76;
+}
+"""
+HEADING_STYLE = "font-size: 21px; font-weight: bold; color: #f2f5fc;"
+CAPTION_STYLE = "color: #aebbd1;"
+SECTION_STYLE = "color: #cad8ef; font-weight: bold;"
+PRIMARY_STYLE = """
+QPushButton { background: #315caf; border-color: #5785de; color: #ffffff; font-weight: bold; }
+QPushButton:hover { background: #3869c5; }
+QPushButton:pressed { background: #254a91; }
+QPushButton:disabled { background: #292f3d; border-color: #3c475c; color: #8390a5; }
+"""
+STATUS_COLORS = {
+    "ready": ("#252b36", "#404d63", "#c4d1e7"),
+    "success": ("#23342f", "#39594f", "#b6e2cd"),
+    "error": ("#392b30", "#68434b", "#f2bec6"),
+}
+
+
+def set_panel_status(widget, message, kind="ready"):
+    background, border, foreground = STATUS_COLORS[kind]
+    widget.StyleSheet = (
+        f"QLabel {{ background: {background}; border: 1px solid {border}; "
+        f"border-radius: 7px; padding: 9px 12px; color: {foreground}; }}"
+    )
+    widget.Text = message
+
+
 def show_panel(resolve_app, fusion_app, host):
     ui = fusion_app.UIManager
     old_window = ui.FindWindow(WINDOW_ID)
@@ -298,21 +346,48 @@ def show_panel(resolve_app, fusion_app, host):
         presets, load_error = [], str(error)
 
     window = dispatcher.AddWindow(
-        {"ID": WINDOW_ID, "WindowTitle": "SRT 字幕样式预设", "Geometry": [200, 180, 650, 310]},
+        {"ID": WINDOW_ID, "WindowTitle": "SRT 字幕样式预设",
+         "Geometry": [200, 180, 600, 460], "MinimumSize": [525, 430],
+         "StyleSheet": PANEL_STYLE},
         ui.VGroup({"Spacing": 10}, [
-            ui.HGroup({"Weight": 0}, [ui.Label({"Text": "时间线", "Weight": 0}), ui.ComboBox({"ID": "timeline"})]),
-            ui.HGroup({"Weight": 0}, [ui.Label({"Text": "字幕轨", "Weight": 0}), ui.ComboBox({"ID": "track"})]),
-            ui.HGroup({"Weight": 0}, [ui.Label({"Text": "样式预设", "Weight": 0}), ui.ComboBox({"ID": "preset"}),
-                                       ui.Label({"ID": "count", "Weight": 0})]),
-            ui.HGroup({"Weight": 0}, [ui.LineEdit({"ID": "name", "PlaceholderText": "样式名称"}),
-                                       ui.Button({"ID": "save", "Text": "保存当前轨样式", "Weight": 0}),
-                                       ui.Button({"ID": "rename", "Text": "重命名", "Weight": 0})]),
-            ui.Label({"ID": "status", "WordWrap": True, "TextFormat": "PlainText", "Weight": 1}),
-            ui.HGroup({"Weight": 0}, [ui.HGap(0, 1),
-                                       ui.Button({"ID": "apply", "Text": "套用并覆盖时间线", "Weight": 0})]),
+            ui.Label({"Text": "SRT 字幕样式预设", "StyleSheet": HEADING_STYLE, "Weight": 0}),
+            ui.Label({"Text": "保存字幕轨的样式，下次可套用到另一条字幕轨。",
+                      "StyleSheet": CAPTION_STYLE, "WordWrap": True, "Weight": 0}),
+            ui.Label({"Text": "字幕轨", "StyleSheet": SECTION_STYLE, "Weight": 0}),
+            ui.HGroup({"Weight": 0, "Spacing": 10}, [
+                ui.Label({"Text": "时间线", "MinimumSize": [68, 0], "Weight": 0}),
+                ui.ComboBox({"ID": "timeline", "Enabled": bool(timelines)}),
+            ]),
+            ui.HGroup({"Weight": 0, "Spacing": 10}, [
+                ui.Label({"Text": "轨道", "MinimumSize": [68, 0], "Weight": 0}),
+                ui.ComboBox({"ID": "track", "Enabled": bool(timelines)}),
+            ]),
+            ui.HGroup({"Weight": 0, "Spacing": 8}, [
+                ui.Label({"Text": "样式预设", "StyleSheet": SECTION_STYLE}),
+                ui.Label({"ID": "count", "StyleSheet": CAPTION_STYLE, "Weight": 0}),
+            ]),
+            ui.HGroup({"Weight": 0, "Spacing": 10}, [
+                ui.Label({"Text": "预设", "MinimumSize": [68, 0], "Weight": 0}),
+                ui.ComboBox({"ID": "preset"}),
+            ]),
+            ui.HGroup({"Weight": 0, "Spacing": 8}, [
+                ui.Label({"Text": "名称", "MinimumSize": [68, 0], "Weight": 0}),
+                ui.LineEdit({"ID": "name", "PlaceholderText": "输入样式名称"}),
+                ui.Button({"ID": "save", "Text": "保存轨道样式", "Weight": 0}),
+                ui.Button({"ID": "rename", "Text": "重命名", "Enabled": False, "Weight": 0}),
+            ]),
+            ui.Label({"ID": "status", "WordWrap": True, "TextFormat": "PlainText", "Weight": 0}),
+            ui.VGap(0, 1),
+            ui.HGroup({"Weight": 0, "Spacing": 8}, [
+                ui.Button({"ID": "close", "Text": "关闭", "Weight": 0}),
+                ui.HGap(0, 1),
+                ui.Button({"ID": "apply", "Text": "套用并覆盖时间线", "Enabled": False,
+                           "StyleSheet": PRIMARY_STYLE, "Weight": 0}),
+            ]),
         ]),
     )
     widgets = window.GetItems()
+    status = widgets["status"]
 
     def selected_preset():
         index = widgets["preset"].CurrentIndex - 1
@@ -320,7 +395,7 @@ def show_panel(resolve_app, fusion_app, host):
 
     def update_buttons():
         _, preset = selected_preset()
-        widgets["save"].Text = "替换所选预设" if preset else "保存当前轨样式"
+        widgets["save"].Text = "替换所选预设" if preset else "保存轨道样式"
         widgets["save"].Enabled = bool(timelines) and not load_error
         widgets["rename"].Enabled = preset is not None and not load_error
         widgets["apply"].Enabled = bool(timelines) and preset is not None and not load_error
@@ -337,7 +412,7 @@ def show_panel(resolve_app, fusion_app, host):
         for preset in presets:
             choices.AddItem(preset.name)
         choices.CurrentIndex = selected
-        widgets["count"].Text = f"{len(presets)} / {LIMIT}"
+        widgets["count"].Text = f"已保存 {len(presets)} / {LIMIT}"
         preset_changed(None)
 
     def refresh_tracks(_):
@@ -369,9 +444,9 @@ def show_panel(resolve_app, fusion_app, host):
             style = capture_style(resolve_app, timelines[timeline_index], track)
             presets = store_preset(path, presets, index, Preset(name, style))
             refresh_presets(index + 1)
-            widgets["status"].Text = f"已保存样式「{name}」。"
+            set_panel_status(status, f"已保存样式「{name}」。", "success")
         except Exception as error:
-            widgets["status"].Text = f"保存失败：{error}"
+            set_panel_status(status, f"保存失败：{error}", "error")
 
     def rename_preset(_):
         nonlocal presets
@@ -382,9 +457,9 @@ def show_panel(resolve_app, fusion_app, host):
             name = widgets["name"].Text.strip()
             presets = store_preset(path, presets, index, Preset(name, preset.style))
             refresh_presets(index + 1)
-            widgets["status"].Text = f"已重命名为「{name}」。"
+            set_panel_status(status, f"已重命名为「{name}」。", "success")
         except Exception as error:
-            widgets["status"].Text = f"重命名失败：{error}"
+            set_panel_status(status, f"重命名失败：{error}", "error")
 
     def apply_preset(_):
         widgets["apply"].Enabled = False
@@ -395,13 +470,15 @@ def show_panel(resolve_app, fusion_app, host):
             timeline_index, track = selected_target()
             timeline = apply_style(resolve_app, project, timelines[timeline_index], track, preset)
             timelines[timeline_index] = timeline
-            widgets["status"].Text = f"已将「{preset.name}」套用到「{timeline.GetName()}」的 ST{track}。"
+            set_panel_status(status, f"已将「{preset.name}」套用到「{timeline.GetName()}」的 ST{track}。",
+                             "success")
         except Exception as error:
-            widgets["status"].Text = f"套用失败：{error}"
+            set_panel_status(status, f"套用失败：{error}", "error")
         finally:
             update_buttons()
 
     window.On[WINDOW_ID].Close = lambda _: dispatcher.ExitLoop()
+    window.On["close"].Clicked = lambda _: dispatcher.ExitLoop()
     window.On["timeline"].CurrentIndexChanged = refresh_tracks
     window.On["preset"].CurrentIndexChanged = preset_changed
     window.On["save"].Clicked = save_preset
@@ -417,7 +494,11 @@ def show_panel(resolve_app, fusion_app, host):
     refresh_tracks(None)
     refresh_presets()
     if load_error:
-        widgets["status"].Text = load_error
+        set_panel_status(status, f"无法读取预设：{load_error}", "error")
+    elif not timelines:
+        set_panel_status(status, "当前项目没有含字幕轨的时间线。请打开相应项目后重新运行。")
+    else:
+        set_panel_status(status, "选好字幕轨后可保存样式，或选择已有预设套用到该轨。")
     window.Show()
     try:
         dispatcher.RunLoop()

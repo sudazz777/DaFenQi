@@ -1,0 +1,192 @@
+name: Test and publish SRT panel updates
+
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/publish-srt-panel-update.yml]
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check Python syntax and panel events
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m py_compile 'scripts/SRT 转普通文本.py' 'scripts/SRT 字幕样式预设.py'
+          python3 - <<'PY'
+          from pathlib import Path
+          from types import SimpleNamespace as N
+          import runpy
+          from collections import defaultdict
+          
+          class Widget(N):
+              def __init__(self, options, children):
+                  super().__init__(**options)
+                  self.children = children
+                  self.entries = []
+                  self.CurrentIndex = -1
+                  if not hasattr(self, "Enabled"):
+                      self.Enabled = True
+          
+              def AddItem(self, value):
+                  self.entries.append(value)
+                  if self.CurrentIndex < 0:
+                      self.CurrentIndex = 0
+          
+              def Clear(self):
+                  self.entries.clear()
+                  self.CurrentIndex = -1
+          
+          class UI:
+              def FindWindow(self, _):
+                  return None
+          
+              def __getattr__(self, kind):
+                  if kind in ("HGap", "VGap"):
+                      return lambda *args: Widget({}, [])
+                  return lambda opts, children=(): Widget(opts, children)
+          
+          class Dispatcher:
+              def __init__(self, checks):
+                  self.checks = checks
+                  self.exited = False
+          
+              def AddWindow(self, options, layout):
+                  assert options["StyleSheet"].strip()
+                  assert options["Geometry"][2] >= options["MinimumSize"][0]
+                  items = {}
+                  def visit(widget):
+                      key = getattr(widget, "ID", None)
+                      if key:
+                          assert key not in items, key
+                          items[key] = widget
+                      for child in widget.children:
+                          visit(child)
+                  visit(layout)
+                  self.items = items
+                  self.events = defaultdict(N)
+                  return N(On=self.events, GetItems=lambda: items, Show=lambda: None, Hide=lambda: None)
+          
+              def RunLoop(self):
+                  self.checks(self.items, self.events)
+                  self.events["close"].Clicked(None)
+                  assert self.exited
+          
+              def ExitLoop(self):
+                  self.exited = True
+          
+          timeline = N(GetTrackCount=lambda *_: 1, GetTrackName=lambda *_: "字幕 1",
+                       GetName=lambda: "测试时间线", GetUniqueId=lambda: "timeline")
+          project = N(GetCurrentTimeline=lambda: timeline, GetTimelineCount=lambda: 1,
+                      GetTimelineByIndex=lambda _: timeline, GetUniqueId=lambda: "project")
+          
+          def launch(show, checks, active=project):
+              ui = UI()
+              dispatcher = Dispatcher(checks)
+              manager = N(GetCurrentProject=lambda: active)
+              show(N(GetProjectManager=lambda: manager), N(UIManager=ui),
+                   N(UIDispatcher=lambda _: dispatcher))
+          
+          def fail(*_a, **_kw):
+              raise ValueError("模拟错误")
+          
+          converter = runpy.run_path("scripts/SRT 转普通文本.py")["show_panel"]
+          converter_calls = []
+          def convert(_app, track, selected_only):
+              converter_calls.append((track, selected_only))
+              return "结果时间线", 1, 2, 1
+          converter.__globals__["convert_subtitle_track"] = convert
+          
+          def check_converter(items, ev):
+              assert "请先在剪辑页" in items["status"].Text
+              assert items["track"].entries == ["ST1 · 字幕 1"]
+              ev["convert_selected"].Clicked(None)
+              assert "生成 1 条" in items["status"].Text and "#23342f" in items["status"].StyleSheet
+              ev["convert_track"].Clicked(None)
+              assert converter_calls == [(1, True), (1, False)]
+              converter.__globals__["convert_subtitle_track"] = fail
+              ev["convert_selected"].Clicked(None)
+              assert "模拟错误" in items["status"].Text and "#392b30" in items["status"].StyleSheet
+              assert items["convert_selected"].Enabled and items["convert_track"].Enabled
+          
+          def check_empty_converter(items, _):
+              assert not items["convert_selected"].Enabled and not items["convert_track"].Enabled
+              assert "没有可转换的字幕轨" in items["status"].Text
+          
+          launch(converter, check_converter)
+          launch(converter, check_empty_converter, None)
+          
+          preset_panel = runpy.run_path("scripts/SRT 字幕样式预设.py")["show_panel"]
+          scope = preset_panel.__globals__
+          preset = scope["Preset"]("白色描边", b"test")
+          scope["library_path"] = lambda: Path("unused")
+          scope["load_presets"] = lambda _: [preset]
+          scope["capture_style"] = lambda *_: b"test"
+          def store(_path, presets, index, value):
+              result = list(presets)
+              if index == len(result):
+                  result.append(value)
+              else:
+                  result[index] = value
+              return result
+          scope["store_preset"] = store
+          scope["apply_style"] = lambda *_: timeline
+          
+          def check_presets(items, ev):
+              assert "1 / 10" in items["count"].Text and not items["apply"].Enabled
+              items["name"].Text = "新样式"
+              ev["save"].Clicked(None)
+              assert "2 / 10" in items["count"].Text and "已保存" in items["status"].Text
+              items["name"].Text = "修改名称"
+              ev["rename"].Clicked(None)
+              assert "已重命名" in items["status"].Text
+              assert items["apply"].Enabled and items["rename"].Enabled
+              ev["apply"].Clicked(None)
+              assert "已将「修改名称」套用" in items["status"].Text
+              scope["apply_style"] = fail
+              ev["apply"].Clicked(None)
+              assert "模拟错误" in items["status"].Text and "#392b30" in items["status"].StyleSheet
+              assert items["apply"].Enabled
+          
+          def check_preset_load_error(items, _):
+              assert "无法读取预设" in items["status"].Text
+              assert not items["save"].Enabled and not items["apply"].Enabled
+          
+          launch(preset_panel, check_presets)
+          scope["load_presets"] = fail
+          launch(preset_panel, check_preset_load_error)
+          print("Both Python panels passed mock UI checks")
+          PY
+      - name: Publish the independent plugin downloads
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          assets="$(mktemp -d)"
+          cp dist/DaFenQi-macOS.zip "$assets/optimized-media-macos.zip"
+          zip -j "$assets/srt-to-plain-text.zip" 'scripts/SRT 转普通文本.py'
+          zip -j "$assets/srt-subtitle-style-presets.zip" 'scripts/SRT 字幕样式预设.py'
+          for asset in "$assets"/*.zip; do unzip -t "$asset"; done
+          cat > "$assets/notes.md" <<'NOTES'
+          两个 SRT 插件更新了窗口布局、按钮层级和操作反馈。
+
+          - **SRT 转普通文本**：按转换来源、提示和操作排列，突出「转换选中字幕」。
+          - **SRT 字幕样式预设**：分开显示字幕轨选择和预设管理，保留明确的覆盖操作按钮。
+          - **优化媒体检测**：此安装包沿用上一版。
+
+          三个插件可以分别下载安装。macOS 上，优化媒体检测解压后双击「一键安装.command」。两个 SRT 插件解压后，将各自的 Python 文件复制到 `~/Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion/Scripts/Utility/`，再重启 Resolve Studio。
+          NOTES
+          gh release create v1.0.1 \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title 'DaFenQi v1.0.1 · SRT 插件界面更新' --notes-file "$assets/notes.md" \
+            "$assets/optimized-media-macos.zip#优化媒体检测（macOS 安装包）" \
+            "$assets/srt-to-plain-text.zip#SRT 转普通文本" \
+            "$assets/srt-subtitle-style-presets.zip#SRT 字幕样式预设"

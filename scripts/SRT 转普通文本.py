@@ -418,6 +418,54 @@ def convert_subtitle_track(resolve_app, subtitle_index, *, selected_only=False):
     return output.GetName(), len(clips), source.GetTrackCount("video") + 1, subtitle_index
 
 
+PANEL_STYLE = """
+QWidget { background-color: #1d2027; color: #ecf0f7; font-size: 13px; }
+QLabel { background: transparent; border: none; }
+QComboBox, QLineEdit, QPushButton {
+    background: #292e3a;
+    border: 1px solid #424c60;
+    border-radius: 7px;
+    padding: 6px 11px;
+    min-height: 19px;
+}
+QComboBox:hover, QLineEdit:focus, QPushButton:hover { border-color: #8297bf; }
+QPushButton:pressed { background: #222a39; }
+QComboBox:disabled, QLineEdit:disabled, QPushButton:disabled {
+    color: #8390a5;
+    background: #252932;
+    border-color: #373f50;
+}
+QComboBox QAbstractItemView {
+    background: #292e3a;
+    color: #ecf0f7;
+    selection-background-color: #354d76;
+}
+"""
+HEADING_STYLE = "font-size: 21px; font-weight: bold; color: #f2f5fc;"
+CAPTION_STYLE = "color: #aebbd1;"
+SECTION_STYLE = "color: #cad8ef; font-weight: bold;"
+PRIMARY_STYLE = """
+QPushButton { background: #315caf; border-color: #5785de; color: #ffffff; font-weight: bold; }
+QPushButton:hover { background: #3869c5; }
+QPushButton:pressed { background: #254a91; }
+QPushButton:disabled { background: #292f3d; border-color: #3c475c; color: #8390a5; }
+"""
+STATUS_COLORS = {
+    "ready": ("#252b36", "#404d63", "#c4d1e7"),
+    "success": ("#23342f", "#39594f", "#b6e2cd"),
+    "error": ("#392b30", "#68434b", "#f2bec6"),
+}
+
+
+def set_panel_status(widget, message, kind="ready"):
+    background, border, foreground = STATUS_COLORS[kind]
+    widget.StyleSheet = (
+        f"QLabel {{ background: {background}; border: 1px solid {border}; "
+        f"border-radius: 7px; padding: 9px 12px; color: {foreground}; }}"
+    )
+    widget.Text = message
+
+
 def show_panel(resolve_app, fusion_app, host):
     ui = fusion_app.UIManager
     existing = ui.FindWindow(WINDOW_ID)
@@ -432,27 +480,31 @@ def show_panel(resolve_app, fusion_app, host):
     number_of_tracks = timeline.GetTrackCount("subtitle") if timeline else 0
     timeline_name = timeline.GetName() if timeline else "请先打开一条时间线"
     window = dispatcher.AddWindow(
-        {"ID": WINDOW_ID, "WindowTitle": "字幕转普通文本", "Geometry": [200, 180, 560, 220]},
+        {"ID": WINDOW_ID, "WindowTitle": "SRT 转普通文本",
+         "Geometry": [200, 180, 570, 350], "MinimumSize": [500, 320],
+         "StyleSheet": PANEL_STYLE},
         ui.VGroup({"Spacing": 10}, [
-            ui.HGroup({"Weight": 0}, [
-                ui.Label({"Text": "当前时间线", "Weight": 0}),
-                ui.Label({"Text": timeline_name, "TextFormat": "PlainText"}),
+            ui.Label({"Text": "SRT 转普通文本", "StyleSheet": HEADING_STYLE, "Weight": 0}),
+            ui.Label({"Text": "在结果时间线生成可在检查器编辑的普通「文本」标题。",
+                      "StyleSheet": CAPTION_STYLE, "WordWrap": True, "Weight": 0}),
+            ui.Label({"Text": "转换来源", "StyleSheet": SECTION_STYLE, "Weight": 0}),
+            ui.HGroup({"Weight": 0, "Spacing": 10}, [
+                ui.Label({"Text": "时间线", "MinimumSize": [68, 0], "Weight": 0}),
+                ui.Label({"Text": timeline_name, "TextFormat": "PlainText", "WordWrap": True}),
             ]),
-            ui.HGroup({"Weight": 0}, [
-                ui.Label({"Text": "字幕轨", "Weight": 0}),
+            ui.HGroup({"Weight": 0, "Spacing": 10}, [
+                ui.Label({"Text": "字幕轨", "MinimumSize": [68, 0], "Weight": 0}),
                 ui.ComboBox({"ID": "track", "Enabled": bool(number_of_tracks)}),
             ]),
-            ui.Label({
-                "Text": "单独转换时，请先在剪辑页选中字幕片段。",
-                "WordWrap": True, "Weight": 0,
-            }),
-            ui.Label({"ID": "status", "WordWrap": True, "TextFormat": "PlainText", "Weight": 1}),
-            ui.HGroup({"Weight": 0}, [
+            ui.Label({"ID": "status", "WordWrap": True, "TextFormat": "PlainText", "Weight": 0}),
+            ui.VGap(0, 1),
+            ui.HGroup({"Weight": 0, "Spacing": 8}, [
+                ui.Button({"ID": "close", "Text": "关闭", "Weight": 0}),
                 ui.HGap(0, 1),
-                ui.Button({"ID": "convert_selected", "Text": "仅转换选中的字幕",
-                           "Enabled": bool(number_of_tracks), "Weight": 0}),
                 ui.Button({"ID": "convert_track", "Text": "转换整条字幕轨",
                            "Enabled": bool(number_of_tracks), "Weight": 0}),
+                ui.Button({"ID": "convert_selected", "Text": "转换选中字幕",
+                           "StyleSheet": PRIMARY_STYLE, "Enabled": bool(number_of_tracks), "Weight": 0}),
             ]),
         ]),
     )
@@ -461,6 +513,12 @@ def show_panel(resolve_app, fusion_app, host):
         widgets["track"].AddItem(f"ST{track} · {timeline.GetTrackName('subtitle', track)}")
     if not number_of_tracks:
         widgets["track"].AddItem("没有字幕轨")
+
+    status = widgets["status"]
+    if number_of_tracks:
+        set_panel_status(status, "请先在剪辑页选中字幕，再点「转换选中字幕」。也可以转换当前选定的整条字幕轨。")
+    else:
+        set_panel_status(status, "当前时间线没有可转换的字幕轨。请打开含字幕轨的时间线后重新运行。")
 
     buttons = (widgets["convert_selected"], widgets["convert_track"])
 
@@ -477,16 +535,16 @@ def show_panel(resolve_app, fusion_app, host):
             )
             visibility = (f"只隐藏了原 ST{subtitle_index} 中对应的字幕片段。" if selected_only
                           else f"原 ST{subtitle_index} 已整轨隐藏。")
-            widgets["status"].Text = (
-                f"已在「{name}」V{first_track} 生成 {count} 条普通「文本」。{visibility}"
-            )
+            set_panel_status(status, f"已在「{name}」V{first_track} 生成 {count} 条普通「文本」。{visibility}",
+                             "success")
         except Exception as error:
-            widgets["status"].Text = f"转换失败：{error}"
+            set_panel_status(status, f"转换失败：{error}", "error")
         finally:
             for button in buttons:
                 button.Enabled = bool(number_of_tracks)
 
     window.On[WINDOW_ID].Close = lambda _: dispatcher.ExitLoop()
+    window.On["close"].Clicked = lambda _: dispatcher.ExitLoop()
     window.On["convert_selected"].Clicked = lambda _: create_titles(True)
     window.On["convert_track"].Clicked = lambda _: create_titles(False)
     window.Show()
