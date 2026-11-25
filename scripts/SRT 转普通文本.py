@@ -1,5 +1,6 @@
 """Convert timeline subtitles to native DaVinci Resolve Text titles."""
 
+from base64 import b64decode
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -438,6 +439,22 @@ QComboBox:disabled, QLineEdit:disabled, QPushButton:disabled {
     background: #263042;
     border-color: #3d4b62;
 }
+QComboBox { padding-right: 12px; }
+QComboBox::drop-down {
+    subcontrol-origin: border;
+    subcontrol-position: top right;
+    width: 28px;
+    margin: 2px 2px 2px 0;
+    border: none;
+    background-color: rgba(38, 51, 74, 64);
+    border-top-right-radius: 8px;
+    border-bottom-right-radius: 8px;
+}
+QComboBox::down-arrow {
+    image: url("@COMBO_ARROW@");
+    width: 14px;
+    height: 10px;
+}
 QComboBox QAbstractItemView {
     background: #29364d;
     color: #edf3ff;
@@ -463,13 +480,36 @@ STATUS_COLORS = {
 }
 
 
+# Bundled chevron keeps the platform bevel out of the rounded combo box.
+COMBO_ARROW = (
+    "iVBORw0KGgoAAAANSUhEUgAAAA4AAAAKCAYAAACE2W/HAAACRUlEQVR4AQE6AsX9ANLh9wDS4fcA"
+    "0uH3ANLh9wDS4fcA0uH3ANLh9wDS4fcA0uH3ANLh9wDS4fcA0uH3ANLh9wDS4fcAANLh9wDS4fcA"
+    "0uH3ANLh9wDS4fcA0uH3ANLh9wDS4fcA0uH3ANLh9wDS4fcA0uH3ANLh9wDS4fcAANLh9wDS4fcA"
+    "0uH3utLh93vS4fcA0uH3ANLh9wDS4fcA0uH3ANLh9wDS4fd70uH3utLh9wDS4fcAANLh9wDS4fcK"
+    "0uH359Lh9//S4fd70uH3ANLh9wDS4fcA0uH3ANLh93vS4ff/0uH359Lh9wrS4fcAANLh9wDS4fcA"
+    "0uH3MtLh9+fS4ff/0uH3e9Lh9wDS4fcA0uH3e9Lh9//S4ffn0uH3MtLh9wDS4fcAANLh9wDS4fcA"
+    "0uH3ANLh9zLS4ffn0uH3/9Lh93vS4fd70uH3/9Lh9+fS4fcy0uH3ANLh9wDS4fcAANLh9wDS4fcA"
+    "0uH3ANLh9wDS4fcy0uH359Lh9//S4ff/0uH359Lh9zLS4fcA0uH3ANLh9wDS4fcAANLh9wDS4fcA"
+    "0uH3ANLh9wDS4fcA0uH3MtLh9+fS4ffn0uH3MtLh9wDS4fcA0uH3ANLh9wDS4fcAANLh9wDS4fcA"
+    "0uH3ANLh9wDS4fcA0uH3ANLh9xnS4fcZ0uH3ANLh9wDS4fcA0uH3ANLh9wDS4fcAANLh9wDS4fcA"
+    "0uH3ANLh9wDS4fcA0uH3ANLh9wDS4fcA0uH3ANLh9wDS4fcA0uH3ANLh9wDS4fcA4Y6NKJfJyt4A"
+    "AAAASUVORK5CYII="
+)
+
+
+def panel_style(asset_dir):
+    arrow = Path(asset_dir) / "combo-arrow.png"
+    arrow.write_bytes(b64decode(COMBO_ARROW))
+    return PANEL_STYLE.replace("@COMBO_ARROW@", arrow.as_posix())
+
+
 def set_panel_status(widget, message, kind="ready"):
     background, border, foreground = STATUS_COLORS[kind]
     widget.StyleSheet = (
-        f"QLabel {{ background: {background}; border: 1px solid {border}; "
-        f"border-radius: 7px; padding: 9px 12px; color: {foreground}; }}"
+        f"QTextEdit {{ background: {background}; border: 1px solid {border}; "
+        f"border-radius: 10px; padding: 6px 8px; color: {foreground}; }}"
     )
-    widget.Text = message
+    widget.PlainText = message
 
 
 def show_panel(resolve_app, fusion_app, host):
@@ -485,10 +525,11 @@ def show_panel(resolve_app, fusion_app, host):
     timeline = project.GetCurrentTimeline() if project else None
     number_of_tracks = timeline.GetTrackCount("subtitle") if timeline else 0
     timeline_name = timeline.GetName() if timeline else "请先打开一条时间线"
+    assets = TemporaryDirectory(prefix="dafenqi-ui-")
     window = dispatcher.AddWindow(
         {"ID": WINDOW_ID, "WindowTitle": "SRT 转普通文本",
          "Geometry": [200, 180, 570, 350], "MinimumSize": [500, 320],
-         "StyleSheet": PANEL_STYLE},
+         "StyleSheet": panel_style(assets.name)},
         ui.VGroup({"Spacing": 10}, [
             ui.Label({"Text": "SRT 转普通文本", "StyleSheet": HEADING_STYLE, "Weight": 0}),
             ui.Label({"Text": "在结果时间线生成可在检查器编辑的普通「文本」标题。",
@@ -502,7 +543,8 @@ def show_panel(resolve_app, fusion_app, host):
                 ui.Label({"Text": "字幕轨", "MinimumSize": [68, 0], "Weight": 0}),
                 ui.ComboBox({"ID": "track", "Enabled": bool(number_of_tracks)}),
             ]),
-            ui.Label({"ID": "status", "WordWrap": True, "TextFormat": "PlainText", "Weight": 0}),
+            ui.TextEdit({"ID": "status", "ReadOnly": True,
+                         "MinimumSize": [0, 70], "MaximumSize": [16777215, 96], "Weight": 0}),
             ui.VGap(0, 1),
             ui.HGroup({"Weight": 0, "Spacing": 8}, [
                 ui.Button({"ID": "close", "Text": "关闭", "Weight": 0}),
@@ -558,6 +600,7 @@ def show_panel(resolve_app, fusion_app, host):
         dispatcher.RunLoop()
     finally:
         window.Hide()
+        assets.cleanup()
 
 
 if all(name in globals() for name in ("resolve", "fusion", "bmd")):

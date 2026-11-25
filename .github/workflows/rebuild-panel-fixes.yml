@@ -1,0 +1,191 @@
+name: Verify the panel fixes and rebuild homepage downloads
+
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/rebuild-panel-fixes.yml]
+
+permissions:
+  contents: write
+
+jobs:
+  rebuild:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13'
+      - name: Verify control sizes and project switching
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq lua5.4 fonts-noto-cjk
+          python3 -m pip install --disable-pip-version-check 'PySide6-Essentials==6.10.1'
+          python3 -m py_compile 'scripts/SRT 转普通文本.py' 'scripts/字幕样式预设.py'
+          luac -p 'scripts/优化媒体检测.lua'
+          python3 - <<'PY'
+          from collections import defaultdict
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+          from types import SimpleNamespace as Obj
+          import ast
+          import runpy
+          
+          from PySide6.QtWidgets import QApplication, QComboBox, QStyle, QStyleOptionComboBox, QTextEdit
+          from PySide6.QtGui import QImage
+          
+          app = QApplication([])
+          paths = ("scripts/SRT 转普通文本.py", "scripts/字幕样式预设.py")
+          message = "已在「V1 - ST1 选中字幕 - 普通文本」V3 生成 1 条普通「文本」。只隐藏了原 ST1 中对应的字幕片段。"
+          
+          with TemporaryDirectory() as run_dir:
+              root = Path(run_dir)
+              for index, name in enumerate(paths):
+                  scope = runpy.run_path(name)
+                  tree = ast.parse(Path(name).read_text(encoding="utf-8"))
+                  status = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
+                            and isinstance(n.func, ast.Attribute) and n.func.attr == "TextEdit"
+                            and n.args and isinstance(n.args[0], ast.Dict)
+                            and ast.literal_eval(n.args[0]).get("ID") == "status"]
+                  config, = [ast.literal_eval(n.args[0]) for n in status]
+                  target = root / str(index)
+                  target.mkdir()
+                  style = scope["panel_style"](target)
+                  image = QImage(str(target / "combo-arrow.png"))
+                  assert (image.width(), image.height()) == (14, 10)
+                  dropdown = QComboBox()
+                  dropdown.setStyleSheet(style)
+                  dropdown.addItem("ST1 · 字幕轨")
+                  dropdown.resize(400, 38)
+                  for enabled in (True, False):
+                      dropdown.setEnabled(enabled)
+                      opt = QStyleOptionComboBox()
+                      dropdown.initStyleOption(opt)
+                      menu = dropdown.style().subControlRect(QStyle.ComplexControl.CC_ComboBox, opt, QStyle.SubControl.SC_ComboBoxArrow, dropdown)
+                      field = dropdown.style().subControlRect(QStyle.ComplexControl.CC_ComboBox, opt, QStyle.SubControl.SC_ComboBoxEditField, dropdown)
+                      assert dropdown.rect().contains(menu) and field.right() < menu.left(), (name, field, menu)
+                      assert not dropdown.grab().isNull()
+          
+                  class Status(QTextEdit):
+                      StyleSheet = property(QTextEdit.styleSheet, QTextEdit.setStyleSheet)
+                      PlainText = property(QTextEdit.toPlainText, QTextEdit.setPlainText)
+          
+                  display = Status()
+                  display.setReadOnly(config["ReadOnly"])
+                  display.setMinimumSize(*config["MinimumSize"])
+                  display.setMaximumSize(*config["MaximumSize"])
+                  display.resize(475, config["MinimumSize"][1])
+                  scope["set_panel_status"](display, message, "success")
+                  display.show()
+                  app.processEvents()
+                  assert display.isReadOnly() and display.toPlainText() == message
+                  assert display.verticalScrollBar().maximum() == 0, (name, display.viewport().size(), display.document().size())
+                  scope["set_panel_status"](display, "\n".join([message] * 8), "error")
+                  app.processEvents()
+                  assert display.verticalScrollBar().maximum() > 0
+                  display.close()
+          
+              # Exercise the real UI callbacks with two projects and one shared preset file.
+              class Widget(Obj):
+                  def __init__(self, options=None, children=()):
+                      super().__init__(**(options or {}))
+                      self.children = children
+                      self.values = []
+                      self.CurrentIndex = -1
+                  def AddItem(self, value):
+                      self.values.append(value)
+                      if self.CurrentIndex < 0:
+                          self.CurrentIndex = 0
+                  def Clear(self):
+                      self.values.clear()
+                      self.CurrentIndex = -1
+          
+              class UI:
+                  def FindWindow(self, _):
+                      return None
+                  def __getattr__(self, name):
+                      if name in ("HGap", "VGap"):
+                          return lambda *_: Widget()
+                      return Widget
+          
+              def project(label):
+                  timeline = Obj(GetUniqueId=lambda: label + "-timeline", GetName=lambda: label + "时间线",
+                                 GetTrackCount=lambda _: 1, GetTrackName=lambda *_: label + "字幕轨")
+                  return Obj(GetUniqueId=lambda: label, GetName=lambda: label, GetCurrentTimeline=lambda: timeline,
+                             GetTimelineCount=lambda: 1, GetTimelineByIndex=lambda _: timeline)
+          
+              first, second = project("项目甲"), project("项目乙")
+              manager = Obj(active=first)
+              manager.GetCurrentProject = lambda: manager.active
+              show = scope["show_panel"]
+              internals = show.__globals__
+              library = root / "styles.json"
+              internals["library_path"] = lambda: library
+              internals["capture_style"] = lambda *_: b"existing subtitle style"
+              calls = []
+              def apply(_app, target_project, timeline, track, preset):
+                  calls.append((target_project.GetUniqueId(), timeline.GetName(), track, preset.name, preset.style))
+                  return timeline
+              internals["apply_style"] = apply
+              events = defaultdict(Obj)
+              items = {}
+              def add_window(_options, layout):
+                  def visit(node):
+                      if hasattr(node, "ID"):
+                          items[node.ID] = node
+                      for child in node.children:
+                          visit(child)
+                  visit(layout)
+                  return Obj(On=events, GetItems=lambda: items, Show=lambda: None, Hide=lambda: None)
+              def interactions():
+                  assert items["active_project"].Text == "当前项目：项目甲"
+                  items["name"].Text = "共享预设"
+                  events["save"].Clicked(None)
+                  assert library.is_file() and items["preset"].values == ["保存新样式", "共享预设"]
+                  manager.active = second
+                  events["apply"].Clicked(None)
+                  assert calls == [] and items["active_project"].Text == "当前项目：项目乙"
+                  assert items["timeline"].values == ["项目乙时间线"] and items["preset"].CurrentIndex == 1
+                  assert "已刷新到当前项目" in items["status"].PlainText
+                  events["apply"].Clicked(None)
+                  assert calls == [("项目乙", "项目乙时间线", 1, "共享预设", b"existing subtitle style")]
+                  manager.active = first
+                  events["refresh_project"].Clicked(None)
+                  assert items["active_project"].Text == "当前项目：项目甲" and items["preset"].CurrentIndex == 1
+              dispatcher = Obj(AddWindow=add_window, ExitLoop=lambda: None, RunLoop=interactions)
+              show(Obj(GetProjectManager=lambda: manager), Obj(UIManager=UI()), Obj(UIDispatcher=lambda _: dispatcher))
+          
+          print("Qt widgets, long status messages and shared presets across project changes verified.")
+          PY
+      - name: Rebuild and verify all three homepage ZIPs
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/package_macos.py dist/DaFenQi-macOS.zip
+          python3 tools/package_srt_macos.py dist
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          pairs = {
+              "DaFenQi-macOS": "scripts/优化媒体检测.lua",
+              "srt-to-plain-text": "SRT 转普通文本.py",
+              "srt-subtitle-style-presets": "字幕样式预设.py",
+          }
+          for bundle, file in pairs.items():
+              with ZipFile(f"dist/{bundle}.zip") as archive:
+                  assert archive.testzip() is None
+                  assert archive.read(f"{bundle}/{file}") == Path("scripts", Path(file).name).read_bytes()
+                  for command in ("一键安装.command", "一键卸载.command"):
+                      assert (archive.getinfo(f"{bundle}/{command}").external_attr >> 16) & 0o777 == 0o755
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- dist/DaFenQi-macOS.zip dist/srt-to-plain-text.zip dist/srt-subtitle-style-presets.zip
+          if ! git diff --cached --quiet; then
+            git commit -m 'Refresh the three homepage installers after the panel fixes'
+            git push origin HEAD:refs/heads/main
+          fi

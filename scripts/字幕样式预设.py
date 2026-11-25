@@ -1,5 +1,6 @@
 """Save and apply native DaVinci Resolve subtitle-track styles."""
 
+from base64 import b64decode
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
@@ -577,6 +578,22 @@ QComboBox:disabled, QLineEdit:disabled, QPushButton:disabled {
     background: #263042;
     border-color: #3d4b62;
 }
+QComboBox { padding-right: 12px; }
+QComboBox::drop-down {
+    subcontrol-origin: border;
+    subcontrol-position: top right;
+    width: 28px;
+    margin: 2px 2px 2px 0;
+    border: none;
+    background-color: rgba(38, 51, 74, 64);
+    border-top-right-radius: 8px;
+    border-bottom-right-radius: 8px;
+}
+QComboBox::down-arrow {
+    image: url("@COMBO_ARROW@");
+    width: 14px;
+    height: 10px;
+}
 QComboBox QAbstractItemView {
     background: #29364d;
     color: #edf3ff;
@@ -602,46 +619,76 @@ STATUS_COLORS = {
 }
 
 
+# Bundled chevron keeps the platform bevel out of the rounded combo box.
+COMBO_ARROW = (
+    "iVBORw0KGgoAAAANSUhEUgAAAA4AAAAKCAYAAACE2W/HAAACRUlEQVR4AQE6AsX9ANLh9wDS4fcA"
+    "0uH3ANLh9wDS4fcA0uH3ANLh9wDS4fcA0uH3ANLh9wDS4fcA0uH3ANLh9wDS4fcAANLh9wDS4fcA"
+    "0uH3ANLh9wDS4fcA0uH3ANLh9wDS4fcA0uH3ANLh9wDS4fcA0uH3ANLh9wDS4fcAANLh9wDS4fcA"
+    "0uH3utLh93vS4fcA0uH3ANLh9wDS4fcA0uH3ANLh9wDS4fd70uH3utLh9wDS4fcAANLh9wDS4fcK"
+    "0uH359Lh9//S4fd70uH3ANLh9wDS4fcA0uH3ANLh93vS4ff/0uH359Lh9wrS4fcAANLh9wDS4fcA"
+    "0uH3MtLh9+fS4ff/0uH3e9Lh9wDS4fcA0uH3e9Lh9//S4ffn0uH3MtLh9wDS4fcAANLh9wDS4fcA"
+    "0uH3ANLh9zLS4ffn0uH3/9Lh93vS4fd70uH3/9Lh9+fS4fcy0uH3ANLh9wDS4fcAANLh9wDS4fcA"
+    "0uH3ANLh9wDS4fcy0uH359Lh9//S4ff/0uH359Lh9zLS4fcA0uH3ANLh9wDS4fcAANLh9wDS4fcA"
+    "0uH3ANLh9wDS4fcA0uH3MtLh9+fS4ffn0uH3MtLh9wDS4fcA0uH3ANLh9wDS4fcAANLh9wDS4fcA"
+    "0uH3ANLh9wDS4fcA0uH3ANLh9xnS4fcZ0uH3ANLh9wDS4fcA0uH3ANLh9wDS4fcAANLh9wDS4fcA"
+    "0uH3ANLh9wDS4fcA0uH3ANLh9wDS4fcA0uH3ANLh9wDS4fcA0uH3ANLh9wDS4fcA4Y6NKJfJyt4A"
+    "AAAASUVORK5CYII="
+)
+
+
+def panel_style(asset_dir):
+    arrow = Path(asset_dir) / "combo-arrow.png"
+    arrow.write_bytes(b64decode(COMBO_ARROW))
+    return PANEL_STYLE.replace("@COMBO_ARROW@", arrow.as_posix())
+
+
 def set_panel_status(widget, message, kind="ready"):
     background, border, foreground = STATUS_COLORS[kind]
     widget.StyleSheet = (
-        f"QLabel {{ background: {background}; border: 1px solid {border}; "
-        f"border-radius: 10px; padding: 9px 12px; color: {foreground}; }}"
+        f"QTextEdit {{ background: {background}; border: 1px solid {border}; "
+        f"border-radius: 10px; padding: 6px 8px; color: {foreground}; }}"
     )
-    widget.Text = message
+    widget.PlainText = message
 
 
 def show_panel(resolve_app, fusion_app, host):
     ui = fusion_app.UIManager
     old_window = ui.FindWindow(WINDOW_ID)
-    if old_window:
-        old_window.Show()
+    if old_window and old_window.Visible:
         old_window.Raise()
+        try:
+            ui.QueueEvent(old_window.GetItems()["refresh_project"], "Clicked", {})
+        except (AttributeError, KeyError, RuntimeError, TypeError):
+            pass  # The Refresh button is also available in the open window.
         return
     dispatcher = host.UIDispatcher(ui)
     manager = resolve_app.GetProjectManager()
-    project = manager.GetCurrentProject()
-    current = project.GetCurrentTimeline() if project else None
-    timelines = [timeline for i in range(1, project.GetTimelineCount() + 1)
-                 if (timeline := project.GetTimelineByIndex(i)).GetTrackCount("subtitle")] if project else []
+    project = None
+    timelines = []
     subtitle_path = library_path()
     path = subtitle_path
     presets, load_error = [], ""
 
+    assets = TemporaryDirectory(prefix="dafenqi-ui-")
     window = dispatcher.AddWindow(
         {"ID": WINDOW_ID, "WindowTitle": "字幕样式预设",
-         "Geometry": [200, 180, 630, 500], "MinimumSize": [550, 440],
-         "StyleSheet": PANEL_STYLE},
+         "Geometry": [200, 180, 630, 555], "MinimumSize": [550, 510],
+         "StyleSheet": panel_style(assets.name)},
         ui.VGroup({"Spacing": 10}, [
             ui.Label({"Text": "字幕样式预设", "StyleSheet": HEADING_STYLE, "Weight": 0}),
-            ui.Label({"Text": "保存字幕轨或普通文本的样式，随时套用到同类对象。",
+            ui.Label({"Text": "预设保存在本机，可在不同项目中重复使用。",
                       "StyleSheet": CAPTION_STYLE, "WordWrap": True, "Weight": 0}),
+            ui.HGroup({"Weight": 0, "Spacing": 8}, [
+                ui.Label({"ID": "active_project", "TextFormat": "PlainText", "StyleSheet": CAPTION_STYLE}),
+                ui.Button({"ID": "refresh_project", "Text": "刷新项目", "Weight": 0}),
+            ]),
             ui.HGroup({"Weight": 0, "Spacing": 10}, [
                 ui.Label({"Text": "样式类型", "MinimumSize": [68, 0], "Weight": 0,
                           "StyleSheet": SECTION_STYLE}),
                 ui.ComboBox({"ID": "mode"}),
             ]),
-            ui.Label({"ID": "target_hint", "WordWrap": True, "StyleSheet": CAPTION_STYLE, "Weight": 0}),
+            ui.Label({"ID": "target_hint", "WordWrap": True, "StyleSheet": CAPTION_STYLE,
+                      "MinimumSize": [0, 34], "Weight": 0}),
             ui.HGroup({"Weight": 0, "Spacing": 10}, [
                 ui.Label({"Text": "时间线", "MinimumSize": [68, 0], "Weight": 0}),
                 ui.ComboBox({"ID": "timeline", "Enabled": bool(timelines)}),
@@ -664,7 +711,8 @@ def show_panel(resolve_app, fusion_app, host):
                 ui.Button({"ID": "save", "Text": "保存轨道样式", "Weight": 0}),
                 ui.Button({"ID": "rename", "Text": "重命名", "Enabled": False, "Weight": 0}),
             ]),
-            ui.Label({"ID": "status", "WordWrap": True, "TextFormat": "PlainText", "Weight": 0}),
+            ui.TextEdit({"ID": "status", "ReadOnly": True,
+                         "MinimumSize": [0, 70], "MaximumSize": [16777215, 96], "Weight": 0}),
             ui.VGap(0, 1),
             ui.HGroup({"Weight": 0, "Spacing": 8}, [
                 ui.Button({"ID": "close", "Text": "关闭", "Weight": 0}),
@@ -693,7 +741,7 @@ def show_panel(resolve_app, fusion_app, host):
         widgets["timeline"].Enabled = bool(timelines) and not native
         widgets["track"].Enabled = bool(timelines) and not native
         widgets["save"].Text = "替换所选预设" if preset else ("保存文本样式" if native else "保存轨道样式")
-        widgets["apply"].Text = "在副本套用到选中文本" if native else "套用并覆盖时间线"
+        widgets["apply"].Text = "在副本套用样式" if native else "套用并覆盖时间线"
         widgets["save"].Enabled = ready and not load_error
         widgets["rename"].Enabled = preset is not None and not load_error
         widgets["apply"].Enabled = ready and preset is not None and not load_error
@@ -723,11 +771,23 @@ def show_panel(resolve_app, fusion_app, host):
         else:
             chooser.AddItem("没有字幕轨")
 
+    def live_project():
+        active = manager.GetCurrentProject()
+        previous_id = project.GetUniqueId() if project else None
+        active_id = active.GetUniqueId() if active else None
+        if active_id != previous_id:
+            refresh_project(None)
+            raise ValueError("已刷新到当前项目。请核对目标和预设，再执行操作。")
+        if not active:
+            raise ValueError("请打开 Resolve 项目。")
+        return active
+
     def selected_target():
-        active_project = manager.GetCurrentProject()
-        if not timelines or not active_project or active_project.GetUniqueId() != project.GetUniqueId():
-            raise ValueError("请打开含字幕轨的项目，再重新打开工具。")
-        return widgets["timeline"].CurrentIndex, widgets["track"].CurrentIndex + 1
+        live_project()
+        timeline_index, track = widgets["timeline"].CurrentIndex, widgets["track"].CurrentIndex + 1
+        if not 0 <= timeline_index < len(timelines) or not 1 <= track <= timelines[timeline_index].GetTrackCount("subtitle"):
+            raise ValueError("请选择当前项目中的字幕轨。")
+        return timeline_index, track
 
     def save_preset(_):
         nonlocal presets
@@ -739,9 +799,7 @@ def show_panel(resolve_app, fusion_app, host):
             if preset is None and len(presets) == LIMIT:
                 raise ValueError("已保存 10 个样式。可选择一个预设并替换它。")
             if text_mode():
-                active = manager.GetCurrentProject()
-                if not active or not project or active.GetUniqueId() != project.GetUniqueId():
-                    raise ValueError("当前项目已切换，请重新打开工具。")
+                active = live_project()
                 current_timeline = active.GetCurrentTimeline()
                 target = native_title_target(resolve_app, current_timeline)
                 style = read_selected_title_style(resolve_app, current_timeline, target)
@@ -774,9 +832,7 @@ def show_panel(resolve_app, fusion_app, host):
             if not preset:
                 raise ValueError("请先选择要套用的样式。")
             if text_mode():
-                active = manager.GetCurrentProject()
-                if not active or not project or active.GetUniqueId() != project.GetUniqueId():
-                    raise ValueError("当前项目已切换，请重新打开工具。")
+                active = live_project()
                 current_timeline = active.GetCurrentTimeline()
                 target = native_title_target(resolve_app, current_timeline)
                 applied = apply_selected_title_style(resolve_app, active, current_timeline, target, preset)
@@ -794,7 +850,10 @@ def show_panel(resolve_app, fusion_app, host):
 
     def mode_changed(_):
         nonlocal path, presets, load_error
-        path = subtitle_path.with_name("native-text-styles.json") if text_mode() else subtitle_path
+        next_path = subtitle_path.with_name("native-text-styles.json") if text_mode() else subtitle_path
+        _, previous_preset = selected_preset()
+        keep_name = previous_preset.name if next_path == path and previous_preset else None
+        path = next_path
         try:
             presets, load_error = load_presets(path), ""
         except (OSError, ValueError) as error:
@@ -803,7 +862,8 @@ def show_panel(resolve_app, fusion_app, host):
             "请在剪辑页恰好选中一条普通文本。文本与字幕轨使用独立预设。"
             if text_mode() else "从下方选择时间线和字幕轨。"
         )
-        refresh_presets()
+        selected = next((i for i, preset in enumerate(presets, 1) if preset.name == keep_name), 0)
+        refresh_presets(selected)
         if load_error:
             set_panel_status(status, f"无法读取预设：{load_error}", "error")
         elif text_mode():
@@ -813,6 +873,32 @@ def show_panel(resolve_app, fusion_app, host):
         else:
             set_panel_status(status, "选好字幕轨后可保存样式，或选择已有预设套用到该轨。")
 
+    def refresh_project(_):
+        nonlocal project, timelines
+        active = manager.GetCurrentProject()
+        current = active.GetCurrentTimeline() if active else None
+        next_timelines = []
+        if active:
+            for index in range(1, active.GetTimelineCount() + 1):
+                timeline = active.GetTimelineByIndex(index)
+                if timeline and timeline.GetTrackCount("subtitle"):
+                    next_timelines.append(timeline)
+        project, timelines = active, next_timelines
+        widgets["active_project"].Text = f"当前项目：{project.GetName()}" if project else "当前未打开项目"
+
+        chooser = widgets["timeline"]
+        chooser.Clear()
+        for timeline in timelines:
+            chooser.AddItem(timeline.GetName())
+        if timelines and current:
+            chooser.CurrentIndex = next((i for i, timeline in enumerate(timelines)
+                                         if timeline.GetUniqueId() == current.GetUniqueId()), 0)
+        if not timelines:
+            chooser.AddItem("没有含字幕轨的时间线")
+        refresh_tracks(None)
+        mode_changed(None)
+
+    window.On["refresh_project"].Clicked = refresh_project
     window.On[WINDOW_ID].Close = lambda _: dispatcher.ExitLoop()
     window.On["mode"].CurrentIndexChanged = mode_changed
     window.On["close"].Clicked = lambda _: dispatcher.ExitLoop()
@@ -821,20 +907,13 @@ def show_panel(resolve_app, fusion_app, host):
     window.On["save"].Clicked = save_preset
     window.On["rename"].Clicked = rename_preset
     window.On["apply"].Clicked = apply_preset
-    for timeline in timelines:
-        widgets["timeline"].AddItem(timeline.GetName())
-    if timelines and current:
-        widgets["timeline"].CurrentIndex = next((i for i, timeline in enumerate(timelines)
-                                                if timeline.GetUniqueId() == current.GetUniqueId()), 0)
-    if not timelines:
-        widgets["timeline"].AddItem("没有含字幕轨的时间线")
-    refresh_tracks(None)
-    mode_changed(None)
+    refresh_project(None)
     window.Show()
     try:
         dispatcher.RunLoop()
     finally:
         window.Hide()
+        assets.cleanup()
 
 
 if all(name in globals() for name in ("resolve", "fusion", "bmd")):
