@@ -53,8 +53,10 @@ def build(output_dir):
                             .replace("@LEGACY_NAME@", LEGACY_NAMES.get(plugin_id, ""))
                             .replace("@OPERATION@", operation))
                 add_file(archive, base + filename, launcher.encode("utf-8"), mode=0o755)
-            extra = ("\n\n普通文本样式\n在剪辑页选中一条普通「文本」标题，在插件里选择「普通文本」。\n"
-                     "可保存选中标题的样式，或在时间线副本给选中标题套用已有的普通文本预设。"
+            extra = ("\n\n共用样式预设\n在列表中选择预设，查看字体样例。字幕轨与普通「文本」共用列表。\n"
+                     "同类型套用保存的样式。跨类型自动转换字体，并在双方都有位置参数时转换位置。\n"
+                     "普通文本模式：在剪辑页选中一条普通「文本」标题，再在时间线副本套用。\n"
+                     "字幕轨模式：选择时间线及字幕轨，校验通过后覆盖目标时间线。"
                      if plugin_id in LEGACY_NAMES else "")
             add_file(archive, base + "安装说明.txt", GUIDE.format(name=name, extra=extra).encode("utf-8"))
 

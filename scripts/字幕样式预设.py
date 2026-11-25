@@ -2,6 +2,7 @@
 
 from base64 import b64decode
 from dataclasses import dataclass
+from html import escape
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from typing import Optional
@@ -9,6 +10,7 @@ from uuid import uuid4
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 import json
+import math
 import os
 import re
 import struct
@@ -16,7 +18,7 @@ import sys
 
 
 WINDOW_ID = "com.srt-subtitle-style-presets.panel"
-LIMIT = 10
+LEGACY_LIMIT = 10
 STYLE_KEY = "EffectFiltersBA".encode("utf-16-be")
 STYLE_FIELD = struct.pack(">I", len(STYLE_KEY)) + STYLE_KEY
 
@@ -25,6 +27,7 @@ STYLE_FIELD = struct.pack(">I", len(STYLE_KEY)) + STYLE_KEY
 class Preset:
     name: str
     style: Optional[bytes]
+    source_kind: Optional[str] = None
 
 
 def library_path():
@@ -37,11 +40,11 @@ def library_path():
     return root / "Blackmagic Design" / "DaVinci Resolve" / "SRT Subtitle Style Presets" / "styles.json"
 
 
-def load_presets(path):
+def load_legacy_presets(path):
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
         records = payload["presets"]
-        if payload["version"] != 1 or not isinstance(records, list) or len(records) > LIMIT:
+        if payload["version"] != 1 or not isinstance(records, list) or len(records) > LEGACY_LIMIT:
             raise ValueError("Invalid preset list")
         result = []
         for record in records:
@@ -57,18 +60,67 @@ def load_presets(path):
         raise ValueError("无法读取本机保存的字幕样式。") from error
 
 
-def store_preset(path, presets, index, preset):
+@dataclass(frozen=True)
+class SharedPreset:
+    name: str
+    styles: dict[str, Optional[bytes]]
+
+
+TARGET_NAMES = {"subtitle": "字幕轨", "text": "普通文本"}
+
+
+def load_shared_presets(path, legacy_subtitle_path):
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        migrated = {}
+        for kind, legacy in (("subtitle", legacy_subtitle_path),
+                             ("text", legacy_subtitle_path.with_name("native-text-styles.json"))):
+            for item in load_legacy_presets(legacy):
+                key = item.name.strip().casefold()
+                if key not in migrated:
+                    migrated[key] = SharedPreset(item.name.strip(), {})
+                migrated[key].styles[kind] = item.style
+        return list(migrated.values())
+    except (UnicodeError, ValueError) as error:
+        raise ValueError("无法读取共用预设。") from error
+
+    try:
+        if payload["version"] != 1 or not isinstance(payload["presets"], list):
+            raise ValueError("Invalid shared preset list")
+        seen = set()
+        result = []
+        for record in payload["presets"]:
+            name = record["name"].strip()
+            styles = record["styles"]
+            if (not name or name.casefold() in seen or not isinstance(styles, dict)
+                    or not styles or set(styles) - TARGET_NAMES.keys()):
+                raise ValueError("Invalid shared preset")
+            seen.add(name.casefold())
+            if "text" in styles and not styles["text"]:
+                raise ValueError("Missing native title style")
+            result.append(SharedPreset(name, {kind: bytes.fromhex(value) if value is not None else None
+                                              for kind, value in styles.items()}))
+        return result
+    except (AttributeError, KeyError, TypeError, ValueError) as error:
+        raise ValueError("无法读取共用预设。") from error
+
+
+def store_shared_preset(path, legacy_subtitle_path, presets, index, preset):
     name = preset.name.strip()
     if not name:
         raise ValueError("请输入样式名称。")
     if any(other != index and item.name.casefold() == name.casefold() for other, item in enumerate(presets)):
         raise ValueError("已有同名样式，请输入另一个名称。")
-    if index == len(presets) == LIMIT:
-        raise ValueError("已保存 10 个样式。可选择一个预设并替换它。")
+    if load_shared_presets(path, legacy_subtitle_path) != presets:
+        raise ValueError("预设已在另一处更新，请点「刷新项目」后重试。")
     updated = list(presets)
-    updated[index:index + 1] = [Preset(name, preset.style)]
-    payload = {"version": 1, "presets": [{"name": item.name, "style": item.style.hex() if item.style is not None else None}
-                                       for item in updated]}
+    updated[index:index + 1] = [SharedPreset(name, preset.styles)]
+    payload = {"version": 1, "presets": [
+        {"name": item.name, "styles": {kind: value.hex() if value is not None else None
+                                      for kind, value in item.styles.items()}}
+        for item in updated
+    ]}
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
     try:
@@ -239,7 +291,12 @@ def apply_style(resolve_app, project, timeline, index, preset):
             exported = folder / "source.drt"
             export_timeline(resolve_app, timeline, exported)
             styled = folder / (staging_name + ".drt")
-            write_styled_archive(exported, styled, index, preset.style)
+            style, fields = preset.style, []
+            if preset.source_kind == "text":
+                with ZipFile(exported) as archive:
+                    target_style = track_style(archive_track(archive, index)[3])
+                style, fields = convert_style(style, "text", target_style, "subtitle")
+            write_styled_archive(exported, styled, index, style)
             if not pool.SetCurrentFolder(destination_bin):
                 raise ValueError("无法打开目标时间线所在的媒体池文件夹。")
             candidate = pool.ImportTimelineFromFile(str(styled))
@@ -247,8 +304,8 @@ def apply_style(resolve_app, project, timeline, index, preset):
                 raise ValueError("Resolve 无法打开套用样式的时间线。")
             if timeline_signature(candidate) != expected:
                 raise ValueError("套用样式后的轨道或片段校验未通过。")
-            if style_signature(capture_style(resolve_app, candidate, index)) != style_signature(preset.style):
-                raise ValueError("套用后的字幕样式与所选预设不一致。")
+            if style_signature(capture_style(resolve_app, candidate, index)) != style_signature(style):
+                raise ValueError("Resolve 读回的字幕样式与预期不一致。")
             current_bin = find_timeline_bin(pool.GetRootFolder(), candidate.GetMediaPoolItem().GetUniqueId())
             if not current_bin or current_bin.GetUniqueId() != destination_bin.GetUniqueId():
                 if not pool.MoveClips([candidate.GetMediaPoolItem()], destination_bin):
@@ -263,7 +320,7 @@ def apply_style(resolve_app, project, timeline, index, preset):
                 raise ValueError("Resolve 无法完成时间线覆盖。")
             committed = True
         project.SetCurrentTimeline(candidate)
-        return candidate
+        return candidate, fields
     finally:
         if not committed:
             if candidate:
@@ -326,6 +383,7 @@ def encode_message(field, value):
 
 
 NATIVE_EFFECTS = {48, 16, 56, 4}
+PRIMARY_EFFECT = {"subtitle": 136, "text": 48}
 
 
 @dataclass(frozen=True)
@@ -389,8 +447,8 @@ def replace_message(data, field_number, replacement):
                     for field, _, raw in message_fields(data))
 
 
-def title_effect_records(blob):
-    if len(blob) < 9 or blob[:4] != b"\0\0\0\x02" or int.from_bytes(blob[4:8], "big") != len(blob) - 8:
+def effect_records(blob):
+    if not blob or len(blob) < 9 or blob[:4] != b"\0\0\0\x02" or int.from_bytes(blob[4:8], "big") != len(blob) - 8:
         raise ValueError("无法读取普通文本标题的样式数据。")
     data = blob[9:]
     if blob[8] == 0x81 and data.startswith(b"\x28\xb5\x2f\xfd"):
@@ -406,6 +464,11 @@ def title_effect_records(blob):
             if key in effects:
                 raise ValueError("标题含有重复的效果，无法安全替换。")
             effects[key] = value
+    return records, effects
+
+
+def title_effect_records(blob):
+    records, effects = effect_records(blob)
     if 48 not in effects:
         raise ValueError("选中的是不受支持的标题类型。")
     return records, effects
@@ -440,11 +503,16 @@ def text_span(document):
 
 
 def with_title_text(effect, text):
-    rich, wrapper, value, document = rich_document(effect)
+    document = rich_document(effect)[-1]
     end, _ = text_span(document)
-    updated_doc = (document[:33] + struct.pack("<II", len(text) + 14, len(text) + 4)
-                   + text + document[end - 4:])
-    updated_value = replace_message(value, 8, updated_doc)
+    updated = (document[:33] + struct.pack("<II", len(text) + 14, len(text) + 4)
+               + text + document[end - 4:])
+    return with_title_document(effect, updated)
+
+
+def with_title_document(effect, document):
+    rich, wrapper, value, _ = rich_document(effect)
+    updated_value = replace_message(value, 8, document)
     updated_wrapper = replace_message(wrapper, 1, updated_value)
     updated_rich = replace_message(rich, 3, updated_wrapper)
     return b"".join(encode_message(field, updated_rich) if field == 9 and value == rich else raw
@@ -456,6 +524,104 @@ def title_effect_blob(records):
 
     payload = b"\x81" + zstd.compress(b"".join(records))
     return struct.pack(">II", 2, len(payload)) + payload
+
+
+def effect_parameter(effect, number):
+    matches = [value for field, value, _ in message_fields(effect)
+               if field == 9 and value and checked_value(value, 1) == number]
+    if len(matches) > 1:
+        raise ValueError("样式参数重复，无法转换。")
+    return matches[0] if matches else None
+
+
+def parameter_slot(parameter):
+    wrapper = checked_value(parameter, 3)
+    return wrapper, checked_value(wrapper, 1)
+
+
+def with_parameter_value(effect, parameter, slot, replacement):
+    wrapper, value = parameter_slot(parameter)
+    modified = replace_message(parameter, 3, replace_message(wrapper, 1, replace_message(value, slot, replacement)))
+    return b"".join(encode_message(9, modified) if field == 9 and value == parameter else raw
+                    for field, value, raw in message_fields(effect))
+
+
+def checked_style_font(family):
+    if not family or not family.strip() or "," in family or len(family) > 256 or not family.isprintable():
+        raise ValueError("无法识别字体名称。")
+    return family
+
+
+def title_font_span(document):
+    end, _ = text_span(document)
+    start = end + 6
+    if start + 4 > len(document):
+        raise ValueError("普通文本的字体字段已截断。")
+    size = struct.unpack_from("<I", document, start)[0]
+    if size < 6 or size % 2 or start + size + 4 > len(document):
+        raise ValueError("无法读取普通文本的字体字段。")
+    return end, start + size, checked_style_font(document[start + 4:start + size].decode("utf-16-le"))
+
+
+def subtitle_font_descriptor(effect):
+    parameter = effect_parameter(effect, 18)
+    if parameter is None:
+        raise ValueError("字幕轨未保存显式的字体设置。")
+    descriptor = checked_value(parameter_slot(parameter)[1], 3).decode("utf-8").split(",")
+    if len(descriptor) < 10:
+        raise ValueError("无法读取字幕轨字体设置。")
+    checked_style_font(descriptor[0])
+    return parameter, descriptor
+
+
+def read_style_font(effect, kind):
+    if kind == "subtitle":
+        return subtitle_font_descriptor(effect)[1][0]
+    return title_font_span(rich_document(effect)[-1])[2]
+
+
+def with_style_font(effect, kind, family):
+    if kind == "subtitle":
+        parameter, descriptor = subtitle_font_descriptor(effect)
+        descriptor[0] = family
+        return with_parameter_value(effect, parameter, 3, ",".join(descriptor).encode("utf-8"))
+    document = rich_document(effect)[-1]
+    end, font_end, _ = title_font_span(document)
+    encoded = family.encode("utf-16-le")
+    tail = struct.pack("<I", 4 + len(encoded)) + encoded + document[font_end:]
+    return with_title_document(effect, document[:end + 2] + struct.pack("<I", 4 + len(tail)) + tail)
+
+
+def style_position(parameter):
+    vector = checked_value(parameter_slot(parameter)[1], 7)
+    if len(vector) != 16 or not all(math.isfinite(axis) for axis in struct.unpack(">dd", vector)):
+        raise ValueError("无法读取样式的位置参数。")
+    return vector
+
+
+def convert_style(source_blob, source_kind, target_blob, target_kind):
+    if not target_blob:
+        raise ValueError("目标还没有可转换的样式。请在检查器设置并保存一个字体后再套用。")
+    if not source_blob:
+        raise ValueError("该预设没有可转换的样式。请保存显式设置了字体的样式。")
+    try:
+        _, source_effects = effect_records(source_blob)
+        records, target_effects = effect_records(target_blob)
+        effect_id = PRIMARY_EFFECT[target_kind]
+        source = source_effects[PRIMARY_EFFECT[source_kind]]
+        target = target_effects[effect_id]
+        updated = with_style_font(target, target_kind, read_style_font(source, source_kind))
+        fields = ["字体"]
+        source_position, target_position = effect_parameter(source, 17), effect_parameter(updated, 17)
+        if source_position and target_position:
+            style_position(target_position)
+            updated = with_parameter_value(updated, target_position, 7, style_position(source_position))
+            fields.append("位置")
+    except (KeyError, TypeError, ValueError, struct.error) as error:
+        raise ValueError(f"无法在两种样式之间转换。{error}") from error
+    return title_effect_blob(encode_message(1, updated)
+                             if field == 1 and value == target else raw
+                             for field, value, raw in records), fields
 
 
 def capture_title_style(blob):
@@ -513,7 +679,7 @@ def read_selected_title_style(resolve_app, timeline, target):
 
 
 def apply_selected_title_style(resolve_app, project, timeline, target, preset):
-    if not preset.style:
+    if not preset.style and preset.source_kind != "subtitle":
         raise ValueError("这条预设没有可套用的普通文本样式。")
     if project.IsRenderingInProgress():
         raise ValueError("请等待当前渲染结束。")
@@ -530,7 +696,13 @@ def apply_selected_title_style(resolve_app, project, timeline, target, preset):
             source = folder / "source.drt"
             export_timeline(resolve_app, timeline, source)
             output = folder / (f"文本样式校验-{uuid4().hex[:10]}.drt")
-            intended = write_title_archive(source, output, target, preset.style)
+            style, fields = preset.style, []
+            if preset.source_kind == "subtitle":
+                with ZipFile(source) as archive:
+                    target_style = bytes.fromhex(native_title_xml(archive, target)[3])
+                converted, fields = convert_style(style, "subtitle", target_style, "text")
+                style = capture_title_style(converted)
+            intended = write_title_archive(source, output, target, style)
             candidate = pool.ImportTimelineFromFile(str(output))
             if not candidate or candidate.GetUniqueId() == timeline.GetUniqueId():
                 candidate = None
@@ -550,7 +722,7 @@ def apply_selected_title_style(resolve_app, project, timeline, target, preset):
             if not candidate.SetName(name):
                 raise ValueError("无法命名结果时间线。")
             candidate.SetCurrentTimecode(playhead)
-            return candidate
+            return candidate, fields
     except Exception:
         project.SetCurrentTimeline(previous)
         if candidate:
@@ -559,63 +731,90 @@ def apply_selected_title_style(resolve_app, project, timeline, target, preset):
 
 
 PANEL_STYLE = """
-QWidget { background-color: #191f2c; color: #edf3ff; font-size: 13px; }
-QDialog, QMainWindow {
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #2b3c57, stop:0.55 #222a3a, stop:1 #171c28);
+QWidget { color: #212a4e; font-size: 13px; }
+[objectName="@WINDOW_ID@"], QDialog, QMainWindow {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 #e0f4ff, stop:0.48 #efecff, stop:0.78 #e6e9ff, stop:1 #dff3ff);
 }
 QLabel { background: transparent; border: none; }
 QComboBox, QLineEdit, QPushButton {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #394860, stop:1 #2a3549);
-    border: 1px solid #4b5d79;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 rgba(255, 255, 255, 237), stop:1 rgba(233, 240, 255, 216));
+    border: 1px solid #b6bfe1;
     border-radius: 10px;
-    padding: 6px 12px;
+    padding: 5px 11px;
     min-height: 19px;
 }
-QComboBox:hover, QLineEdit:focus, QPushButton:hover { border-color: #88a4d2; }
-QPushButton:pressed { background: #222c40; }
+QComboBox:hover, QLineEdit:focus, QPushButton:hover { border-color: #7266c3; }
+QPushButton:pressed { background: #d9dcfa; }
 QComboBox:disabled, QLineEdit:disabled, QPushButton:disabled {
-    color: #8290a7;
-    background: #263042;
-    border-color: #3d4b62;
+    color: #6b7490;
+    background: rgba(224, 229, 246, 200);
+    border-color: #c4cbe3;
 }
-QComboBox { padding-right: 12px; }
+QComboBox { padding-right: 37px; }
 QComboBox::drop-down {
     subcontrol-origin: border;
     subcontrol-position: top right;
     width: 28px;
     margin: 2px 2px 2px 0;
     border: none;
-    background-color: rgba(38, 51, 74, 64);
+    background: #666daf;
     border-top-right-radius: 8px;
     border-bottom-right-radius: 8px;
 }
-QComboBox::down-arrow {
-    image: url("@COMBO_ARROW@");
-    width: 14px;
-    height: 10px;
-}
+QComboBox::drop-down:disabled { background: #aeb5d4; }
+QComboBox::down-arrow { image: url("@COMBO_ARROW@"); width: 14px; height: 10px; }
 QComboBox QAbstractItemView {
-    background: #29364d;
-    color: #edf3ff;
-    selection-background-color: #395b94;
+    background: #f2f3ff;
+    selection-background-color: #ded9fc;
+    selection-color: #241d55;
+}
+QTreeWidget {
+    background: rgba(255, 255, 255, 177);
+    alternate-background-color: rgba(231, 236, 255, 170);
+    border: 1px solid #b7c2e5;
+    border-radius: 12px;
+    padding: 4px;
+    outline: 0;
+}
+QTreeWidget::item { min-height: 30px; padding: 3px 7px; border: none; }
+QTreeWidget::item:hover { background: #ebebff; }
+QTreeWidget::item:selected { background: #d8d2fc; color: #24185e; }
+QTreeWidget QHeaderView::section {
+    padding: 6px 7px;
+    color: #484e78;
+    background: #e4e9fb;
+    border: none;
+    border-bottom: 1px solid #c5cce7;
 }
 """
-HEADING_STYLE = "font-size: 22px; font-weight: bold; color: #f1f6ff;"
-CAPTION_STYLE = "color: #afbed5;"
-SECTION_STYLE = "color: #bed3f4; font-weight: bold;"
+HEADING_STYLE = "font-size: 24px; font-weight: bold; color: #25234f;"
+CAPTION_STYLE = "color: #4d5c7e;"
+SECTION_STYLE = "color: #353666; font-weight: bold;"
+PREVIEW_STYLE = """
+QLabel {
+    color: #28265b;
+    border: 1px solid #bdc6ea;
+    border-radius: 11px;
+    padding: 7px 10px;
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+        stop:0 rgba(255, 255, 255, 226), stop:1 rgba(220, 215, 255, 204));
+}
+"""
 PRIMARY_STYLE = """
 QPushButton {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #5188e9, stop:1 #325fc1);
-    border-color: #6a9af1; border-radius: 12px; color: #ffffff; font-weight: bold;
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #564db9, stop:1 #355ab7);
+    border-color: #5148a8; border-radius: 11px; color: #ffffff; font-weight: bold;
 }
-QPushButton:hover { background: #5687e0; }
-QPushButton:pressed { background: #2b55a7; }
-QPushButton:disabled { background: #303e57; border-color: #4b5c77; color: #8290a7; }
+QPushButton:hover { background: #5145ac; }
+QPushButton:pressed { background: #443887; }
+QPushButton:disabled { background: #dce1f4; border-color: #bec8e3; color: #687394; }
 """
 STATUS_COLORS = {
-    "ready": ("#27344a", "#4b607f", "#cad8ef"),
-    "success": ("#243e39", "#467064", "#b9e6d5"),
-    "error": ("#41303b", "#775264", "#f8c8d3"),
+    "ready": ("#eff2ff", "#c0c9e9", "#394974"),
+    "success": ("#e6f7f2", "#abd3c4", "#236250"),
+    "error": ("#fff0f3", "#e4b9ca", "#903d58"),
 }
 
 
@@ -639,7 +838,7 @@ COMBO_ARROW = (
 def panel_style(asset_dir):
     arrow = Path(asset_dir) / "combo-arrow.png"
     arrow.write_bytes(b64decode(COMBO_ARROW))
-    return PANEL_STYLE.replace("@COMBO_ARROW@", arrow.as_posix())
+    return PANEL_STYLE.replace("@COMBO_ARROW@", arrow.as_posix()).replace("@WINDOW_ID@", WINDOW_ID)
 
 
 def set_panel_status(widget, message, kind="ready"):
@@ -666,24 +865,26 @@ def show_panel(resolve_app, fusion_app, host):
     project = None
     timelines = []
     subtitle_path = library_path()
-    path = subtitle_path
+    path = subtitle_path.with_name("shared-styles.json")
     presets, load_error = [], ""
+    selected_name = None
+    rebuilding_list = False
 
     assets = TemporaryDirectory(prefix="dafenqi-ui-")
     window = dispatcher.AddWindow(
         {"ID": WINDOW_ID, "WindowTitle": "字幕样式预设",
-         "Geometry": [200, 180, 630, 555], "MinimumSize": [550, 510],
+         "Geometry": [200, 180, 690, 650], "MinimumSize": [560, 570],
          "StyleSheet": panel_style(assets.name)},
         ui.VGroup({"Spacing": 10}, [
             ui.Label({"Text": "字幕样式预设", "StyleSheet": HEADING_STYLE, "Weight": 0}),
-            ui.Label({"Text": "预设保存在本机，可在不同项目中重复使用。",
+            ui.Label({"Text": "在不同项目中，为字幕轨和普通文本套用同一套预设。",
                       "StyleSheet": CAPTION_STYLE, "WordWrap": True, "Weight": 0}),
             ui.HGroup({"Weight": 0, "Spacing": 8}, [
                 ui.Label({"ID": "active_project", "TextFormat": "PlainText", "StyleSheet": CAPTION_STYLE}),
                 ui.Button({"ID": "refresh_project", "Text": "刷新项目", "Weight": 0}),
             ]),
             ui.HGroup({"Weight": 0, "Spacing": 10}, [
-                ui.Label({"Text": "样式类型", "MinimumSize": [68, 0], "Weight": 0,
+                ui.Label({"Text": "套用目标", "MinimumSize": [68, 0], "Weight": 0,
                           "StyleSheet": SECTION_STYLE}),
                 ui.ComboBox({"ID": "mode"}),
             ]),
@@ -698,13 +899,15 @@ def show_panel(resolve_app, fusion_app, host):
                 ui.ComboBox({"ID": "track", "Enabled": bool(timelines)}),
             ]),
             ui.HGroup({"Weight": 0, "Spacing": 8}, [
-                ui.Label({"Text": "样式预设", "StyleSheet": SECTION_STYLE}),
-                ui.Label({"ID": "count", "StyleSheet": CAPTION_STYLE, "Weight": 0}),
+                ui.Label({"ID": "count", "StyleSheet": SECTION_STYLE}),
+                ui.Button({"ID": "new", "Text": "新建预设", "Weight": 0}),
             ]),
-            ui.HGroup({"Weight": 0, "Spacing": 10}, [
-                ui.Label({"Text": "预设", "MinimumSize": [68, 0], "Weight": 0}),
-                ui.ComboBox({"ID": "preset"}),
-            ]),
+            ui.Tree({"ID": "presets", "ColumnCount": 3, "RootIsDecorated": False,
+                     "AlternatingRowColors": True, "UniformRowHeights": True,
+                     "SelectionMode": "SingleSelection", "MinimumSize": [0, 140], "Weight": 1,
+                     "Events": {"CurrentItemChanged": True, "ItemClicked": True}}),
+            ui.Label({"ID": "preview", "TextFormat": "RichText", "StyleSheet": PREVIEW_STYLE,
+                      "WordWrap": True, "MinimumSize": [0, 40], "Weight": 0}),
             ui.HGroup({"Weight": 0, "Spacing": 8}, [
                 ui.Label({"Text": "名称", "MinimumSize": [68, 0], "Weight": 0}),
                 ui.LineEdit({"ID": "name", "PlaceholderText": "输入样式名称"}),
@@ -713,7 +916,6 @@ def show_panel(resolve_app, fusion_app, host):
             ]),
             ui.TextEdit({"ID": "status", "ReadOnly": True,
                          "MinimumSize": [0, 70], "MaximumSize": [16777215, 96], "Weight": 0}),
-            ui.VGap(0, 1),
             ui.HGroup({"Weight": 0, "Spacing": 8}, [
                 ui.Button({"ID": "close", "Text": "关闭", "Weight": 0}),
                 ui.HGap(0, 1),
@@ -730,36 +932,105 @@ def show_panel(resolve_app, fusion_app, host):
     def text_mode():
         return widgets["mode"].CurrentIndex == 1
 
+    chooser = widgets["presets"]
+    header = chooser.NewItem()
+    for column, title in enumerate(("预设名称", "样例", "来源")):
+        header.Text[column] = title
+    chooser.SetHeaderItem(header)
+    for column, width in enumerate((183, 200, 132)):
+        chooser.ColumnWidth[column] = width
+
+    def target_kind():
+        return "text" if text_mode() else "subtitle"
+
     def selected_preset():
-        index = widgets["preset"].CurrentIndex - 1
-        return (index, presets[index]) if 0 <= index < len(presets) else (len(presets), None)
+        return next(((index, preset) for index, preset in enumerate(presets) if preset.name == selected_name),
+                    (len(presets), None))
+
+    def preview_font(preset, kind=None):
+        kind = kind if kind in preset.styles else next(iter(preset.styles))
+        try:
+            _, effects = effect_records(preset.styles[kind])
+            return read_style_font(effects[PRIMARY_EFFECT[kind]], kind)
+        except (ImportError, KeyError, TypeError, ValueError, struct.error):
+            return ""
 
     def update_buttons():
         _, preset = selected_preset()
         native = text_mode()
-        ready = bool(project and project.GetCurrentTimeline()) if native else bool(timelines)
+        ready = bool(project and project.GetCurrentTimeline()) if native else bool(timelines and widgets["track"].CurrentIndex >= 0)
         widgets["timeline"].Enabled = bool(timelines) and not native
         widgets["track"].Enabled = bool(timelines) and not native
         widgets["save"].Text = "替换所选预设" if preset else ("保存文本样式" if native else "保存轨道样式")
+        widgets["new"].Enabled = not load_error
         widgets["apply"].Text = "在副本套用样式" if native else "套用并覆盖时间线"
         widgets["save"].Enabled = ready and not load_error
         widgets["rename"].Enabled = preset is not None and not load_error
         widgets["apply"].Enabled = ready and preset is not None and not load_error
 
-    def preset_changed(_):
+    def update_preview():
         _, preset = selected_preset()
-        widgets["name"].Text = preset.name if preset else ""
+        if not preset:
+            widgets["preview"].Text = "选择一个预设，查看字体样例。"
+            return
+        family = preview_font(preset, target_kind())
+        if not family:
+            widgets["preview"].Text = "此预设没有可预览的字体。"
+            return
+        font_attr = f"font-family: '{family}';" if re.fullmatch(r"[\w .+()-]+", family) else ""
+        widgets["preview"].Text = (
+            f'<span style="{font_attr} font-size: 19px;">示例字幕 Aa 123</span>'
+            f' &nbsp; <span style="color: #4d5c7e;">{escape(family)}</span>'
+        )
+
+    def preset_changed(event):
+        nonlocal selected_name
+        if rebuilding_list:
+            return
+        item = (event or {}).get("item") or chooser.CurrentItem()
+        if not item or not hasattr(item, "Text"):
+            return
+        name = item.Text[0]
+        if name == selected_name or not any(preset.name == name for preset in presets):
+            return
+        selected_name = name
+        widgets["name"].Text = name
+        update_preview()
         update_buttons()
 
-    def refresh_presets(selected=0):
-        choices = widgets["preset"]
-        choices.Clear()
-        choices.AddItem("保存新样式")
-        for preset in presets:
-            choices.AddItem(preset.name)
-        choices.CurrentIndex = selected
-        widgets["count"].Text = f"已保存 {len(presets)} / {LIMIT}"
-        preset_changed(None)
+    def refresh_presets(name=None):
+        nonlocal selected_name, rebuilding_list
+        rebuilding_list = True
+        selected_name = name if any(item.name == name for item in presets) else None
+        try:
+            chooser.Clear()
+            for preset in presets:
+                item = chooser.NewItem()
+                item.Text[0] = preset.name
+                family = preview_font(preset)
+                item.Text[1] = "示例字幕 Aa 123" if family else "—"
+                item.Text[2] = "、".join(TARGET_NAMES[kind] for kind in TARGET_NAMES if kind in preset.styles)
+                if family:
+                    try:
+                        item.Font[1] = ui.Font({"Family": family, "PixelSize": 16})
+                    except (AttributeError, RuntimeError, TypeError):
+                        item.Text[1] = family
+                chooser.AddTopLevelItem(item)
+                if preset.name == selected_name:
+                    try:
+                        chooser.SetCurrentItem(item)
+                    except (AttributeError, RuntimeError, TypeError):
+                        item.Selected = True
+        finally:
+            rebuilding_list = False
+        widgets["name"].Text = selected_name or ""
+        widgets["count"].Text = f"共用预设 · {len(presets)}"
+        update_preview()
+        update_buttons()
+
+    def new_preset(_):
+        refresh_presets()
+        set_panel_status(status, "输入预设名称，再保存当前目标的样式。")
 
     def refresh_tracks(_):
         chooser = widgets["track"]
@@ -796,8 +1067,6 @@ def show_panel(resolve_app, fusion_app, host):
             name = preset.name if preset else widgets["name"].Text.strip()
             if not name:
                 raise ValueError("请输入样式名称。")
-            if preset is None and len(presets) == LIMIT:
-                raise ValueError("已保存 10 个样式。可选择一个预设并替换它。")
             if text_mode():
                 active = live_project()
                 current_timeline = active.GetCurrentTimeline()
@@ -806,8 +1075,9 @@ def show_panel(resolve_app, fusion_app, host):
             else:
                 timeline_index, track = selected_target()
                 style = capture_style(resolve_app, timelines[timeline_index], track)
-            presets = store_preset(path, presets, index, Preset(name, style))
-            refresh_presets(index + 1)
+            replacement = SharedPreset(name, {target_kind(): style})
+            presets = store_shared_preset(path, subtitle_path, presets, index, replacement)
+            refresh_presets(name)
             set_panel_status(status, f"已保存样式「{name}」。", "success")
         except Exception as error:
             set_panel_status(status, f"保存失败：{error}", "error")
@@ -819,8 +1089,8 @@ def show_panel(resolve_app, fusion_app, host):
             if not preset:
                 raise ValueError("请先选择要重命名的样式。")
             name = widgets["name"].Text.strip()
-            presets = store_preset(path, presets, index, Preset(name, preset.style))
-            refresh_presets(index + 1)
+            presets = store_shared_preset(path, subtitle_path, presets, index, SharedPreset(name, preset.styles))
+            refresh_presets(name)
             set_panel_status(status, f"已重命名为「{name}」。", "success")
         except Exception as error:
             set_panel_status(status, f"重命名失败：{error}", "error")
@@ -831,50 +1101,46 @@ def show_panel(resolve_app, fusion_app, host):
             _, preset = selected_preset()
             if not preset:
                 raise ValueError("请先选择要套用的样式。")
+            kind = target_kind()
+            source_kind = kind if kind in preset.styles else next(iter(preset.styles))
+            style = Preset(preset.name, preset.styles[source_kind], source_kind)
             if text_mode():
                 active = live_project()
                 current_timeline = active.GetCurrentTimeline()
                 target = native_title_target(resolve_app, current_timeline)
-                applied = apply_selected_title_style(resolve_app, active, current_timeline, target, preset)
-                set_panel_status(status, f"已在「{applied.GetName()}」套用「{preset.name}」。可回原线比较。", "success")
+                applied, fields = apply_selected_title_style(resolve_app, active, current_timeline, target, style)
+                message = f"已在「{applied.GetName()}」套用「{preset.name}」。"
             else:
                 timeline_index, track = selected_target()
-                timeline = apply_style(resolve_app, project, timelines[timeline_index], track, preset)
+                timeline, fields = apply_style(resolve_app, project, timelines[timeline_index], track, style)
                 timelines[timeline_index] = timeline
-                set_panel_status(status, f"已将「{preset.name}」套用到「{timeline.GetName()}」的 ST{track}。",
-                                 "success")
+                message = f"已将「{preset.name}」套用到「{timeline.GetName()}」的 ST{track}。"
+            if fields:
+                message += " 跨类型转换：" + "、".join(fields) + "。"
+            set_panel_status(status, message, "success")
         except Exception as error:
             set_panel_status(status, f"套用失败：{error}", "error")
         finally:
             update_buttons()
 
     def mode_changed(_):
-        nonlocal path, presets, load_error
-        next_path = subtitle_path.with_name("native-text-styles.json") if text_mode() else subtitle_path
-        _, previous_preset = selected_preset()
-        keep_name = previous_preset.name if next_path == path and previous_preset else None
-        path = next_path
-        try:
-            presets, load_error = load_presets(path), ""
-        except (OSError, ValueError) as error:
-            presets, load_error = [], str(error)
         widgets["target_hint"].Text = (
-            "请在剪辑页恰好选中一条普通文本。文本与字幕轨使用独立预设。"
-            if text_mode() else "从下方选择时间线和字幕轨。"
+            "在剪辑页选中一条普通「文本」标题。"
+            if text_mode() else "选择要保存或套用样式的字幕轨。"
         )
-        selected = next((i for i, preset in enumerate(presets, 1) if preset.name == keep_name), 0)
-        refresh_presets(selected)
+        update_preview()
+        update_buttons()
         if load_error:
             set_panel_status(status, f"无法读取预设：{load_error}", "error")
         elif text_mode():
-            set_panel_status(status, "可保存当前文本的样式，或在时间线副本给选中的普通文本套用已有样式。")
+            set_panel_status(status, "可在时间线副本套用预设。跨类型时转换字体及可读取的位置。")
         elif not timelines:
-            set_panel_status(status, "当前项目没有含字幕轨的时间线。请打开相应项目后重新运行。")
+            set_panel_status(status, "当前项目没有含字幕轨的时间线。")
         else:
-            set_panel_status(status, "选好字幕轨后可保存样式，或选择已有预设套用到该轨。")
+            set_panel_status(status, "跨类型时转换字体及可读取的位置。套用字幕轨样式会覆盖目标时间线。")
 
     def refresh_project(_):
-        nonlocal project, timelines
+        nonlocal project, timelines, presets, load_error
         active = manager.GetCurrentProject()
         current = active.GetCurrentTimeline() if active else None
         next_timelines = []
@@ -896,6 +1162,11 @@ def show_panel(resolve_app, fusion_app, host):
         if not timelines:
             chooser.AddItem("没有含字幕轨的时间线")
         refresh_tracks(None)
+        try:
+            presets, load_error = load_shared_presets(path, subtitle_path), ""
+        except (OSError, ValueError) as error:
+            presets, load_error = [], str(error)
+        refresh_presets(selected_name)
         mode_changed(None)
 
     window.On["refresh_project"].Clicked = refresh_project
@@ -903,7 +1174,9 @@ def show_panel(resolve_app, fusion_app, host):
     window.On["mode"].CurrentIndexChanged = mode_changed
     window.On["close"].Clicked = lambda _: dispatcher.ExitLoop()
     window.On["timeline"].CurrentIndexChanged = refresh_tracks
-    window.On["preset"].CurrentIndexChanged = preset_changed
+    window.On["presets"].CurrentItemChanged = preset_changed
+    window.On["presets"].ItemClicked = preset_changed
+    window.On["new"].Clicked = new_preset
     window.On["save"].Clicked = save_preset
     window.On["rename"].Clicked = rename_preset
     window.On["apply"].Clicked = apply_preset
