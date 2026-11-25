@@ -515,41 +515,44 @@ local function main()
         if validPosition(x,y) then geometry[1],geometry[2]=x,y end
     end)
     local theme=[[
-        QWidget { background-color: #1c1e24; color: #e4e7ee; font-size: 13px; }
+        QWidget { background-color: #191f2c; color: #edf3ff; font-size: 13px; }
+        QDialog, QMainWindow { background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+            stop:0 #2b3c57, stop:0.55 #222a3a, stop:1 #171c28); }
         QLabel { background: transparent; border: none; }
-        QPushButton { background: #2b2e38; border: 1px solid #414654;
-            border-radius: 7px; padding: 6px 12px; min-height: 16px; }
-        QPushButton:hover { background: #363c4a; border-color: #64748b; }
-        QPushButton:pressed { background: #202b3d; }
-        QPushButton:disabled { color: #7c8494; background: #252830; border-color: #333844; }
-        QPushButton#DFScan { background: #477be7; color: white; border-color: #6594fa; font-weight: bold; }
-        QPushButton#DFScan:hover { background: #568af4; }
-        QPushButton#DFScan:disabled { background: #303c55; color: #91a2bf; border-color: #414c63; }
-        QPushButton#DFCurrent:enabled, QPushButton#DFConfirm { background: #513638; border-color: #996367; color: #ffdadd; }
-        QPushButton#DFCurrent:hover, QPushButton#DFConfirm:hover { background: #694044; }
-        QTreeWidget { background: #20232b; alternate-background-color: #252932;
-            border: 1px solid #393f4c; border-radius: 8px; padding: 4px;
-            selection-background-color: #354d76; selection-color: #ffffff; }
+        QPushButton { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #394860, stop:1 #2a3549);
+            border: 1px solid #4b5d79; border-radius: 10px; padding: 6px 12px; min-height: 16px; }
+        QPushButton:hover { border-color: #88a4d2; }
+        QPushButton:pressed { background: #222c40; }
+        QPushButton:disabled { color: #8290a7; background: #263042; border-color: #3d4b62; }
+        QPushButton#DFScan { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #5188e9, stop:1 #325fc1);
+            color: #fff; border-color: #6a9af1; border-radius: 12px; font-weight: bold; }
+        QPushButton#DFScan:hover { background: #5687e0; }
+        QPushButton#DFScan:disabled { background: #303e57; color: #8290a7; border-color: #4b5c77; }
+        QPushButton#DFCurrent:enabled, QPushButton#DFConfirm { background: #513745; border-color: #956073; color: #ffdae4; }
+        QPushButton#DFCurrent:hover, QPushButton#DFConfirm:hover { background: #694654; }
+        QTreeWidget { background: #222c3e; alternate-background-color: #29354a;
+            border: 1px solid #465b79; border-radius: 11px; padding: 4px;
+            selection-background-color: #395b94; selection-color: #fff; }
         QTreeWidget::item { min-height: 23px; padding: 2px 7px; }
-        QHeaderView::section { background: #2b303b; color: #cbd3e2;
-            border: none; border-bottom: 1px solid #454d5d; padding: 6px 7px; font-weight: bold; }
-        QCheckBox { spacing: 9px; padding: 3px 0px; color: #c8cfdd; }
+        QHeaderView::section { background: #33435c; color: #d3e0f5;
+            border: none; border-bottom: 1px solid #4e607c; padding: 6px 7px; font-weight: bold; }
+        QCheckBox { spacing: 9px; padding: 3px 0px; color: #c5d4e9; }
         QCheckBox::indicator { width: 17px; height: 17px; }
-        QTextEdit { background: #20232b; border: 1px solid #414654;
-            border-radius: 8px; padding: 10px; selection-background-color: #354d76; }
-        QScrollBar:vertical { background: #20232b; width: 10px; }
-        QScrollBar::handle:vertical { background: #50596b; border-radius: 4px; min-height: 25px; }
+        QTextEdit { background: #222c3e; border: 1px solid #465b79;
+            border-radius: 10px; padding: 10px; selection-background-color: #395b94; }
+        QScrollBar:vertical { background: #222c3e; width: 10px; }
+        QScrollBar::handle:vertical { background: #536c94; border-radius: 4px; min-height: 25px; }
     ]]
     local function metric(title,value)
         return '<span style="font-size:12px;color:#a6b1c5">'..title..'</span>&nbsp;&nbsp; '..
             '<span style="font-size:20px;font-weight:600;color:#f0f4ff">'..value..'</span>'
     end
-    local cardStyle='QLabel { background: #272c37; border: 1px solid #3b4352; border-radius: 9px; padding: 8px 14px; }'
-    local win=disp:AddWindow({ID='DaFenQiProjectManagerV02',WindowTitle='DaFenQi · 优化媒体管理',
+    local cardStyle='QLabel { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #35455f, stop:1 #29364c); border: 1px solid #4d6080; border-radius: 11px; padding: 8px 14px; }'
+    local win=disp:AddWindow({ID='DaFenQiProjectManagerV02',WindowTitle='DaFenQi · 优化媒体检测',
         Geometry=geometry,MinimumSize={720,560},StyleSheet=theme},ui:VGroup{Spacing=8,Weight=1,
         ui:HGroup{Weight=0,Spacing=12,
             ui:VGroup{Spacing=4,
-                ui:Label{Text='优化媒体管理',StyleSheet='font-size: 20px; font-weight: bold;'},
+                ui:Label{Text='优化媒体检测',StyleSheet='font-size: 22px; font-weight: bold;'},
                 ui:Label{Text='当前项目：'..project:GetName(),StyleSheet='color: #adb8ca; font-size: 13px;'}},
             ui:Label{Text='DaFenQi',Weight=0,StyleSheet='color: #8dafff; font-size: 16px; font-weight: bold;'}},
         ui:HGroup{Weight=0,Spacing=12,

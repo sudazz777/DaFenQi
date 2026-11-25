@@ -4,6 +4,7 @@ set -eu
 plugin_name='@PLUGIN_NAME@'
 plugin_id='@PLUGIN_ID@'
 operation='@OPERATION@'
+legacy_name='@LEGACY_NAME@'
 
 show_message() {
     printf '%s\n' "$2"
@@ -66,6 +67,19 @@ if [[ "$operation" == install ]]; then
         mv -f "$temp_file" "$target_path" || fail '无法安装插件脚本。'
         temp_file=''
         result='安装完成。'
+    fi
+    if [[ -n "$legacy_name" ]]; then
+        legacy_path="$scripts_dir/$legacy_name.py"
+        if [[ -L "$legacy_path" || ( -e "$legacy_path" && ! -f "$legacy_path" ) ]]; then
+            fail "新版已安装，但旧入口不是普通文件，请检查：$legacy_path"
+        fi
+        if [[ -f "$legacy_path" ]]; then
+            legacy_backup="$(mktemp "$scripts_dir/.$plugin_id.renamed.XXXXXX")" ||
+                fail '新版已安装，但无法创建旧入口备份。'
+            mv -f "$legacy_path" "$legacy_backup" || fail '新版已安装，但无法备份旧入口。'
+            backup_note="$backup_note
+旧入口已备份：$legacy_backup"
+        fi
     fi
     show_message "$plugin_name" "$result
 

@@ -419,41 +419,47 @@ def convert_subtitle_track(resolve_app, subtitle_index, *, selected_only=False):
 
 
 PANEL_STYLE = """
-QWidget { background-color: #1d2027; color: #ecf0f7; font-size: 13px; }
+QWidget { background-color: #191f2c; color: #edf3ff; font-size: 13px; }
+QDialog, QMainWindow {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #2b3c57, stop:0.55 #222a3a, stop:1 #171c28);
+}
 QLabel { background: transparent; border: none; }
 QComboBox, QLineEdit, QPushButton {
-    background: #292e3a;
-    border: 1px solid #424c60;
-    border-radius: 7px;
-    padding: 6px 11px;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #394860, stop:1 #2a3549);
+    border: 1px solid #4b5d79;
+    border-radius: 10px;
+    padding: 6px 12px;
     min-height: 19px;
 }
-QComboBox:hover, QLineEdit:focus, QPushButton:hover { border-color: #8297bf; }
-QPushButton:pressed { background: #222a39; }
+QComboBox:hover, QLineEdit:focus, QPushButton:hover { border-color: #88a4d2; }
+QPushButton:pressed { background: #222c40; }
 QComboBox:disabled, QLineEdit:disabled, QPushButton:disabled {
-    color: #8390a5;
-    background: #252932;
-    border-color: #373f50;
+    color: #8290a7;
+    background: #263042;
+    border-color: #3d4b62;
 }
 QComboBox QAbstractItemView {
-    background: #292e3a;
-    color: #ecf0f7;
-    selection-background-color: #354d76;
+    background: #29364d;
+    color: #edf3ff;
+    selection-background-color: #395b94;
 }
 """
-HEADING_STYLE = "font-size: 21px; font-weight: bold; color: #f2f5fc;"
-CAPTION_STYLE = "color: #aebbd1;"
-SECTION_STYLE = "color: #cad8ef; font-weight: bold;"
+HEADING_STYLE = "font-size: 22px; font-weight: bold; color: #f1f6ff;"
+CAPTION_STYLE = "color: #afbed5;"
+SECTION_STYLE = "color: #bed3f4; font-weight: bold;"
 PRIMARY_STYLE = """
-QPushButton { background: #315caf; border-color: #5785de; color: #ffffff; font-weight: bold; }
-QPushButton:hover { background: #3869c5; }
-QPushButton:pressed { background: #254a91; }
-QPushButton:disabled { background: #292f3d; border-color: #3c475c; color: #8390a5; }
+QPushButton {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #5188e9, stop:1 #325fc1);
+    border-color: #6a9af1; border-radius: 12px; color: #ffffff; font-weight: bold;
+}
+QPushButton:hover { background: #5687e0; }
+QPushButton:pressed { background: #2b55a7; }
+QPushButton:disabled { background: #303e57; border-color: #4b5c77; color: #8290a7; }
 """
 STATUS_COLORS = {
-    "ready": ("#252b36", "#404d63", "#c4d1e7"),
-    "success": ("#23342f", "#39594f", "#b6e2cd"),
-    "error": ("#392b30", "#68434b", "#f2bec6"),
+    "ready": ("#27344a", "#4b607f", "#cad8ef"),
+    "success": ("#243e39", "#467064", "#b9e6d5"),
+    "error": ("#41303b", "#775264", "#f8c8d3"),
 }
 
 

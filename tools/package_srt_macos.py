@@ -8,8 +8,10 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 ROOT = Path(__file__).resolve().parents[1]
 PLUGINS = {
     "srt-to-plain-text": "SRT 转普通文本",
-    "srt-subtitle-style-presets": "SRT 字幕样式预设",
+    "srt-subtitle-style-presets": "字幕样式预设",
 }
+
+LEGACY_NAMES = {"srt-subtitle-style-presets": "SRT 字幕样式预设"}
 
 GUIDE = """{name}
 
@@ -20,7 +22,7 @@ GUIDE = """{name}
 
 卸载
 双击「一键卸载.command」，然后重启 Resolve。
-卸载会把本插件脚本移到废纸篓，保留旧版备份和预设数据。
+卸载会把本插件脚本移到废纸篓，保留旧版备份和预设数据。{extra}
 
 用户脚本目录
 ~/Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion/Scripts/Utility/
@@ -48,9 +50,13 @@ def build(output_dir):
             ):
                 launcher = (template.replace("@PLUGIN_NAME@", name)
                             .replace("@PLUGIN_ID@", plugin_id)
+                            .replace("@LEGACY_NAME@", LEGACY_NAMES.get(plugin_id, ""))
                             .replace("@OPERATION@", operation))
                 add_file(archive, base + filename, launcher.encode("utf-8"), mode=0o755)
-            add_file(archive, base + "安装说明.txt", GUIDE.format(name=name).encode("utf-8"))
+            extra = ("\n\n普通文本样式\n在剪辑页选中一条普通「文本」标题，在插件里选择「普通文本」。\n"
+                     "可保存选中标题的样式，或在时间线副本给选中标题套用已有的普通文本预设。"
+                     if plugin_id in LEGACY_NAMES else "")
+            add_file(archive, base + "安装说明.txt", GUIDE.format(name=name, extra=extra).encode("utf-8"))
 
 
 if __name__ == "__main__":

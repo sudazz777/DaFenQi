@@ -1,0 +1,176 @@
+name: Verify and publish the unified DaFenQi plugin interface
+
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/publish-dafenqi-v1-1.yml]
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.14'
+      - name: Validate title styles and installer isolation
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m py_compile 'scripts/字幕样式预设.py' 'scripts/SRT 转普通文本.py' tools/package_srt_macos.py
+          if ! command -v luac >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y lua5.4; fi
+          luac -p 'scripts/优化媒体检测.lua'
+          python3 tools/package_srt_macos.py "$RUNNER_TEMP/dafenqi-assets"
+          python3 - "$RUNNER_TEMP/dafenqi-assets" <<'PY'
+          from pathlib import Path
+          from shlex import quote
+          from types import SimpleNamespace as Obj
+          from subprocess import run
+          from tempfile import TemporaryDirectory
+          from zipfile import ZipFile
+          from collections import defaultdict
+          import runpy
+          import struct
+          import sys
+          
+          plugin = runpy.run_path("scripts/字幕样式预设.py")
+          encode = plugin["encode_message"]
+          records = plugin["title_effect_records"]
+          rich = plugin["rich_document"]
+          text_bytes = lambda effect: plugin["text_span"](rich(effect)[-1])[1]
+          compile(Path("scripts/SRT 转普通文本.py").read_bytes(), "SRT 转普通文本.py", "exec")
+          
+          def style_effect(text, style):
+              utf16 = text.encode("utf-16-le")
+              document = bytes(30) + b"\x38\x04\0"
+              document += struct.pack("<II", len(utf16) + 14, len(utf16) + 4) + utf16 + b"\x02\0\0\0"
+              document += b"\x01\0" + struct.pack("<I", len(style) + 4) + style
+              return b"\x08\x30" + encode(9, b"\x08\x0f" + encode(3, encode(1, encode(8, document))))
+          
+          original_text = "  保留  空格\n换行 🎬  "
+          old = style_effect(original_text, b"old style")
+          donor = style_effect("不可复制的样式来源文字", b"new style")
+          opaque = b"\x08\x02"
+          stroke = b"\x08\x38"
+          blob = plugin["title_effect_blob"]
+          target_blob = blob([encode(1, old), encode(1, opaque)])
+          saved = plugin["capture_title_style"](blob([encode(1, donor), encode(1, stroke)]))
+          assert text_bytes(records(saved)[1][48]) == b" \0"
+          changed = plugin["apply_title_blob"](target_blob, saved)
+          applied = records(changed)[1]
+          assert applied[2] == opaque and applied[56] == stroke
+          assert text_bytes(applied[48]).decode("utf-16-le") == original_text
+          assert rich(applied[48])[-1].endswith(b"new style")
+          
+          clip = Obj(GetPosition=lambda: {"trackType": "video", "trackIndex": 1},
+                     GetFusionCompCount=lambda: 0, GetMediaPoolItem=lambda: None,
+                     GetStart=lambda: 100, GetEnd=lambda: 125)
+          timeline = Obj(GetSelectedClips=lambda: [clip], GetTrackCount=lambda _: 1)
+          app = Obj(GetCurrentPage=lambda: "edit")
+          target = plugin["native_title_target"](app, timeline)
+          assert (target.track, target.start, target.end) == (1, 100, 125)
+          clip.GetFusionCompCount = lambda: 1
+          try:
+              plugin["native_title_target"](app, timeline)
+          except ValueError:
+              pass
+          else:
+              raise AssertionError("Fusion title must be rejected")
+          timeline.GetSelectedClips = lambda: [clip, clip]
+          try:
+              plugin["native_title_target"](app, timeline)
+          except ValueError:
+              pass
+          else:
+              raise AssertionError("Multiple selection must be rejected")
+          
+          test_zip = Path(sys.argv[1])
+          with TemporaryDirectory() as temporary:
+              root = Path(temporary)
+              source = root / "source.drt"
+              out = root / "output.drt"
+              original_hex = target_blob.hex()
+              def title(id_, start):
+                  return (f'<Element><Sm2TiGenerator DbId="{id_}"><Start>{start}</Start><Duration>25</Duration>'
+                          f'<PrettyType>Rich</PrettyType><EffectFiltersBA>{original_hex}</EffectFiltersBA>'
+                          '</Sm2TiGenerator></Element>')
+              xml = ("<Sm2Sequence><VideoTrackVec><Element><Sm2TiTrack><Items>" + title("test", 100)
+                     + title("other", 125) + "</Items></Sm2TiTrack></Element></VideoTrackVec></Sm2Sequence>")
+              path = "SeqContainer/timeline.xml"
+              with ZipFile(source, "w") as archive:
+                  archive.writestr(path, xml)
+                  archive.writestr("unrelated", b"unchanged")
+              expected = plugin["write_title_archive"](source, out, target, saved).hex()
+              with ZipFile(out) as result:
+                  assert result.read(path).decode() == xml.replace(original_hex, expected, 1)
+                  assert result.read("unrelated") == b"unchanged"
+          
+              user_dir = root / "test user"
+              utility = user_dir / "Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion/Scripts/Utility"
+              utility.mkdir(parents=True)
+              legacy = utility / "SRT 字幕样式预设.py"
+              legacy.write_bytes(b"previous version")
+              scripts = {"srt-to-plain-text": "SRT 转普通文本.py",
+                         "srt-subtitle-style-presets": "字幕样式预设.py"}
+              for id_, filename in scripts.items():
+                  with ZipFile(test_zip / f"{id_}.zip") as archive:
+                      assert archive.testzip() is None
+                      assert archive.read(f"{id_}/{filename}") == Path("scripts", filename).read_bytes()
+                      for label in ("一键安装.command", "一键卸载.command"):
+                          assert (archive.getinfo(f"{id_}/{label}").external_attr >> 16) & 0o777 == 0o755
+                      archive.extractall(root)
+                  for label in ("一键安装.command", "一键卸载.command"):
+                      launcher = root / id_ / label
+                      run(["bash", "-n", str(launcher)], check=True)
+                      test_source = launcher.read_text(encoding="utf-8").replace(
+                          '[[ "$(uname -s)" != Darwin ]]', '[[ Darwin != Darwin ]]')
+                      test_source = test_source.replace("$HOME", "$" + "{dafenqi_test_user_dir}")
+                      test_source = test_source.replace("set -eu\n", "set -eu\ndafenqi_test_user_dir=" + quote(str(user_dir)) + "\n", 1)
+                      launcher.write_text(test_source, encoding="utf-8")
+                  run(["bash", str(root / id_ / "一键安装.command")], check=True)
+                  assert (utility / filename).is_file()
+              assert not legacy.exists()
+              backups = list(utility.glob(".srt-subtitle-style-presets.renamed.*"))
+              assert len(backups) == 1 and backups[0].read_bytes() == b"previous version"
+              run(["bash", str(root / "srt-subtitle-style-presets" / "一键卸载.command")], check=True)
+              assert not (utility / "字幕样式预设.py").exists()
+              assert (utility / "SRT 转普通文本.py").exists()
+              assert list((user_dir / ".Trash").glob("srt-subtitle-style-presets.*/字幕样式预设.py"))
+          
+          print("Verified native document rewrite, selected item boundaries, archive isolation, packaging and rename migration.")
+          PY
+          python3 tools/package_macos.py dist/DaFenQi-macOS.zip
+          cp dist/DaFenQi-macOS.zip "$RUNNER_TEMP/dafenqi-assets/optimized-media-macos.zip"
+          for package in "$RUNNER_TEMP/dafenqi-assets"/*.zip; do unzip -t "$package"; done
+      - name: Sync the optimized-media ZIP and publish the three downloads
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          assets="$RUNNER_TEMP/dafenqi-assets"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- dist/DaFenQi-macOS.zip
+          if ! git diff --cached --quiet; then
+            git commit -m 'Rebuild the optimized media installer'
+            git push origin HEAD:refs/heads/main
+          fi
+          cat > "$assets/notes.md" <<'NOTES'
+          三个插件统一使用深蓝渐变、圆角控件和蓝色主操作，可分别下载、安装和卸载。
+          
+          - **优化媒体检测**：更新窗口样式，保留默认大小、位置记忆和项目列表。
+          - **SRT 转普通文本**：更新窗口样式。
+          - **字幕样式预设**：窗口和脚本入口改名。选择「普通文本」模式，可保存选中标题的样式，并在结果时间线副本中套用到另一条选中的普通文本。字幕轨预设与普通文本预设分别保存。遇到不支持的格式或样式读回失败时停止。
+          
+          各 ZIP 解压后运行「一键安装.command」并重启 Resolve Studio。升级「字幕样式预设」会备份旧名称的菜单脚本，保留已有预设。
+          NOTES
+          gh release create v1.1.0 \
+            --repo "$GITHUB_REPOSITORY" --target "$(git rev-parse HEAD)" \
+            --title 'DaFenQi v1.1.0 · 统一界面与普通文本样式' --notes-file "$assets/notes.md" \
+            "$assets/optimized-media-macos.zip#优化媒体检测" \
+            "$assets/srt-to-plain-text.zip#SRT 转普通文本" \
+            "$assets/srt-subtitle-style-presets.zip#字幕样式预设"
