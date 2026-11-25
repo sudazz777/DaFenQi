@@ -1,10 +1,22 @@
-# DaFenQi：项目优化媒体管理
+# DaFenQi
+
+三个 DaVinci Resolve Studio 插件可以分别下载和安装。
+
+## 插件下载
+
+| 插件 | 独立下载 |
+| --- | --- |
+| 优化媒体检测 | [下载 macOS 安装包](https://github.com/sudazz777/DaFenQi/releases/download/v1.0.0/optimized-media-macos.zip) |
+| SRT 转普通文本 | [下载 SRT 转普通文本 ZIP](https://github.com/sudazz777/DaFenQi/releases/download/v1.0.0/srt-to-plain-text.zip) |
+| SRT 字幕样式预设 | [下载 SRT 字幕样式预设 ZIP](https://github.com/sudazz777/DaFenQi/releases/download/v1.0.0/srt-subtitle-style-presets.zip) |
+
+[查看版本发布与安装说明](https://github.com/sudazz777/DaFenQi/releases/tag/v1.0.0)
+
+## 优化媒体检测
 
 在 DaVinci Resolve 内按项目查看优化媒体、打开文件夹，并将选中的优化媒体移到 macOS 废纸篓。提供「清理当前项目」「清理全部项目」「清理所选项目 / 素材」三个入口，不会自动清空废纸篓。
 
-[下载 macOS 安装包](https://github.com/sudazz777/DaFenQi/raw/refs/heads/main/dist/DaFenQi-macOS.zip)
-
-## 安装与使用
+### 安装与使用
 
 1. 完整解压安装包，双击「一键安装.command」，安装到当前用户的 Resolve 脚本目录。
 2. 重启 Resolve Studio，打开项目。
