@@ -1,7 +1,3 @@
-# DaFenQi
-
-三个 DaVinci Resolve Studio 插件可以分别下载和安装。
-
 ## 插件下载
 
 | 插件 | 独立下载 |
