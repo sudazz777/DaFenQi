@@ -53,10 +53,11 @@ def build(output_dir):
                             .replace("@LEGACY_NAME@", LEGACY_NAMES.get(plugin_id, ""))
                             .replace("@OPERATION@", operation))
                 add_file(archive, base + filename, launcher.encode("utf-8"), mode=0o755)
-            extra = ("\n\n共用样式预设\n在列表中选择预设，查看字体样例。字幕轨与普通「文本」共用列表。\n"
+            extra = ("\n\n共用样式预设\n在列表中选择预设，查看字体和字色。SRT 字幕与普通「文本」共用列表。\n"
                      "同类型套用保存的样式。跨类型转换字体、描边、阴影及双方都支持的位置。\n"
                      "如果目标字幕轨缺少效果结构，先在该轨设置一次对应效果，再重新套用。\n"
-                     "点上方的「字幕轨」或「普通文本」切换套用目标。\n"
+                     "点上方的「SRT 字幕」或「普通文本」切换套用目标。\n"
+                     "在列表中选中预设，点击「删除预设」并确认，可删除该预设保存的全部样式。\n"
                      "默认套用整套预设，也可单独勾选字体、位置、描边或阴影。\n"
                      "普通文本之间还可以单独勾选「字色」。字幕轨整套样式包含轨道字色。\n"
                      "字幕轨模式：选择时间线及字幕轨，校验通过后覆盖目标时间线。\n"
@@ -64,7 +65,7 @@ def build(output_dir):
                      if plugin_id in LEGACY_NAMES else
                      "\n\n转换字幕\n插件先校验转换结果，再删除原时间线，并让结果沿用原名。\n"
                      "若其他时间线引用原时间线，或渲染队列中有对应任务，插件会停止替换。\n"
-                     "选择整轨转换会隐藏原字幕轨。转换选中字幕只隐藏对应的片段。")
+                     "转换会保留字幕字色。选择整轨转换会隐藏原字幕轨。转换选中字幕只隐藏对应的片段。")
             add_file(archive, base + "安装说明.txt", GUIDE.format(name=name, extra=extra).encode("utf-8"))
 
 

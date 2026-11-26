@@ -15,6 +15,8 @@ import struct
 TITLE_UID = ".../Titles.localized/Bumper:Opener.localized/Basic Title.localized/Basic Title.moti"
 WINDOW_ID = "com.srt-to-basic-text.panel"
 XML_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
+EFFECT_FIELD_NAME = "EffectFiltersBA".encode("utf-16-be")
+EFFECT_FIELD = struct.pack(">I", len(EFFECT_FIELD_NAME)) + EFFECT_FIELD_NAME
 FRACTIONAL_RATES = {
     "23.976": Fraction(24000, 1001), "23.98": Fraction(24000, 1001),
     "29.97": Fraction(30000, 1001), "47.952": Fraction(48000, 1001),
@@ -129,14 +131,27 @@ def encode_message(field, value):
 
 
 def read_effects(container):
-    from compression import zstd
-
     blob = bytes.fromhex(container or "")
-    cursor = blob.find(b"\x81\x28\xb5\x2f\xfd")
-    if cursor < 4:
+    if not blob:
         return {}
-    length = int.from_bytes(blob[cursor - 4:cursor], "big")
-    data = zstd.decompress(blob[cursor + 1:cursor + length])
+    if blob[:4] != b"\0\0\0\x02":
+        field = blob.find(EFFECT_FIELD)
+        if field < 0:
+            return {}
+        header = field + len(EFFECT_FIELD)
+        if len(blob) < header + 9 or blob[header:header + 5] != b"\0\0\0\x0c\0":
+            raise ValueError("无法读取 Resolve 字幕轨的样式字段。")
+        start = header + 9
+        size = struct.unpack_from(">I", blob, header + 5)[0]
+        blob = blob[start:start + size]
+    if len(blob) < 9 or int.from_bytes(blob[4:8], "big") != len(blob) - 8:
+        raise ValueError("Resolve 字幕样式数据不完整。")
+    data = blob[9:]
+    if blob[8] == 0x81 and data.startswith(b"\x28\xb5\x2f\xfd"):
+        from compression import zstd
+        data = zstd.decompress(data)
+    elif blob[8] != 0x80:
+        raise ValueError("该字幕样式的存储格式暂不支持。")
     return {message_type(value): value for field, value, _ in message_fields(data) if field == 1}
 
 
@@ -146,6 +161,55 @@ def effect_parameters(data):
 
 def message_value(data, number):
     return next(value for field, value, _ in message_fields(data) if number == field)
+
+
+def replace_message(data, number, replacement):
+    return b"".join(encode_message(field, replacement) if field == number else raw
+                    for field, _, raw in message_fields(data))
+
+
+def subtitle_rgba(params):
+    if 6 not in params:
+        return None
+    color = message_value(message_value(message_value(params[6], 3), 1), 6)
+    if len(color) != 11 or color[0] != 1:
+        raise ValueError("无法读取原字幕轨的字色。")
+    alpha, red, green, blue, _ = struct.unpack_from(">5H", color, 1)
+    return tuple(round(channel / 257) for channel in (red, green, blue, alpha))
+
+
+def color_in_title_document(document, rgba):
+    if len(document) < 41 or document[30:33] != b"\x38\x04\0":
+        raise ValueError("无法写入普通文本的字色。")
+    run = 41 + struct.unpack_from("<I", document, 37)[0]
+    if (len(document) < run + 6 or document[run:run + 2] not in (b"\x01\0", b"\x04\x01")
+            or struct.unpack_from("<I", document, run + 2)[0] != len(document) - run - 2):
+        raise ValueError("无法确认生成标题的字色位置。")
+    matches = list(re.finditer(rb"\x12\0\0\0#\0(?:[0-9a-fA-F]\0){6}", document[run + 6:]))
+    if len(matches) != 1:
+        raise ValueError("无法确认生成标题的字色字段。")
+    start = run + 6 + matches[0].start()
+    end = run + 6 + matches[0].end()
+    red, green, blue, alpha = rgba
+    color = f"#{red:02x}{green:02x}{blue:02x}".encode("utf-16-le")
+    tail = document[end:]
+    if alpha != 255:
+        if len(tail) != 8 or tail[:4] != struct.pack("<f", 1.0):
+            raise ValueError("无法写入普通文本的字色透明度。")
+        tail = struct.pack("<f", alpha / 255) + tail[4:]
+    return document[:start + 4] + color + tail
+
+
+def color_in_title_rich_text(rich, rgba):
+    records = []
+    for field, wrapper, raw in message_fields(rich):
+        if field in (3, 4):
+            value = message_value(wrapper, 1)
+            document = color_in_title_document(message_value(value, 8), rgba)
+            updated = replace_message(wrapper, 1, replace_message(value, 8, document))
+            raw = encode_message(field, updated)
+        records.append(raw)
+    return b"".join(records)
 
 
 def inherited_subtitle_text(cue_effects):
@@ -199,10 +263,13 @@ def native_title_effects(track_effects, cue_effects, donor_effects):
         _, cursor = read_varint(cue[144], 0)
         _, cursor = read_varint(cue[144], cursor)
         rich = b"\x08\x0f" + cue[144][cursor:]
+    elif (rgba := subtitle_rgba(track)) is not None:
+        # Resolve's FCPXML importer creates the title but ignores fontColor.
+        rich = color_in_title_rich_text(rich, rgba)
     title = [raw for field, _, raw in message_fields(donor) if field not in (7, 9)]
     title.append(b"\x38\x00")
     title.append(encode_message(9, rich))
-    title.extend(encode_message(9, value) for key, value in track.items() if key != 18)
+    title.extend(encode_message(9, value) for key, value in track.items() if key not in (6, 18))
     effects = [encode_message(1, b"".join(title))]
     for kind, flags in ((16, 2), (56, 4), (4, 8), (2, 16)):
         source = cue_effects.get(kind, track_effects.get(kind))
