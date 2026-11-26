@@ -31,29 +31,34 @@ end
 
 local function onset_envelope(file, rate, length)
     local hop = math.floor(rate / 100)
+    local hopBytes = hop * 2
     local envelope, peak = {}, 0
     local low = 0
     local lowFactor = 1 - math.exp(-2 * math.pi * 180 / rate)
     local previousBass, previousHigh = 0, 0
     local remaining = length
     while remaining > 0 do
-        local size = math.min(remaining, hop * 2)
+        local size = math.min(remaining, hopBytes * 64)
         local block = file:read(size)
         assert(block and #block == size, '音频数据不完整。')
-        local bass, high = 0, 0
-        for i = 1, #block, 2 do
-            local lo, hi = block:byte(i, i + 1)
-            local sample = (lo + 256 * (hi < 128 and hi or hi - 256)) / 32768
-            low = low + lowFactor * (sample - low)
-            bass = bass + low * low
-            high = high + (sample - low) ^ 2
+        for offset = 1, size, hopBytes do
+            local last = math.min(size, offset + hopBytes - 1)
+            local bass, high = 0, 0
+            for i = offset, last, 2 do
+                local lo, hi = block:byte(i, i + 1)
+                local sample = (lo + 256 * (hi < 128 and hi or hi - 256)) / 32768
+                low = low + lowFactor * (sample - low)
+                bass = bass + low * low
+                high = high + (sample - low) ^ 2
+            end
+            local samples = (last - offset + 1) / 2
+            local bassEnergy = math.log(1 + 25 * math.sqrt(bass / samples))
+            local highEnergy = math.log(1 + 25 * math.sqrt(high / samples))
+            local onset = math.max(0, bassEnergy - previousBass) + 0.65 * math.max(0, highEnergy - previousHigh)
+            envelope[#envelope + 1] = onset
+            peak = math.max(peak, onset)
+            previousBass, previousHigh = bassEnergy, highEnergy
         end
-        local bassEnergy = math.log(1 + 25 * math.sqrt(2 * bass / size))
-        local highEnergy = math.log(1 + 25 * math.sqrt(2 * high / size))
-        local onset = math.max(0, bassEnergy - previousBass) + 0.65 * math.max(0, highEnergy - previousHigh)
-        envelope[#envelope + 1] = onset
-        peak = math.max(peak, onset)
-        previousBass, previousHigh = bassEnergy, highEnergy
         remaining = remaining - size
     end
     return envelope, hop / rate, peak
@@ -301,6 +306,7 @@ local function main()
         QDialog, QMainWindow { background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
             stop:0 #2b3c57, stop:0.55 #222a3a, stop:1 #171c28); }
         QLabel { background: transparent; border: none; }
+        QLineEdit { background: transparent; border: none; padding: 0; }
         QPushButton, QComboBox { background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
             stop:0 #394860, stop:1 #2a3549); color: #edf3ff; border: 1px solid #4b5d79;
             border-radius: 10px; padding: 6px 12px; min-height: 18px; }
@@ -333,7 +339,7 @@ local function main()
             Weight = 0, WordWrap = true},
         ui:HGroup({Weight = 0, Spacing = 8}, {
             ui:Label{Text = '音乐文件', MinimumSize = {64, 0}, Weight = 0},
-            ui:Label{ID = 'File', Text = '请选择音乐文件', TextFormat = 'PlainText', WordWrap = true},
+            ui:LineEdit{ID = 'File', PlaceholderText = '请选择音乐文件', ReadOnly = true},
             ui:Button{ID = 'Choose', Text = '选择文件', Weight = 0},
         }),
         ui:HGroup({Weight = 0, Spacing = 8}, {
@@ -371,6 +377,7 @@ local function main()
         if type(path) ~= 'string' or path == '' then return end
         file, analysis = path, nil
         items.File.Text = path:match('[^/]+$') or path
+        items.File.ToolTip = path
         items.Status.Text = '正在检测节拍…'
         items.Choose.Enabled = false
         update_actions()

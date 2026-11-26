@@ -495,7 +495,7 @@ local function main()
     local fusion=app:Fusion()
     local ui=fusion.UIManager
     for _,existing in pairs(ui:FindWindows('DaFenQiProjectManagerV02') or {}) do
-        if existing.Visible then existing:Show();return end
+        if existing.Visible then existing:Raise();return end
     end
     local disp=bmd.UIDispatcher(ui)
     -- Store only coordinates as plain data; never execute a preferences file.
@@ -540,8 +540,14 @@ local function main()
         QCheckBox::indicator { width: 17px; height: 17px; }
         QTextEdit { background: #222c3e; border: 1px solid #465b79;
             border-radius: 10px; padding: 10px; selection-background-color: #395b94; }
-        QScrollBar:vertical { background: #222c3e; width: 10px; }
-        QScrollBar::handle:vertical { background: #536c94; border-radius: 4px; min-height: 25px; }
+        QScrollBar:horizontal { background: #222c3e; border: none; height: 10px; margin: 0; }
+        QScrollBar:vertical { background: #222c3e; border: none; width: 10px; margin: 0; }
+        QScrollBar::handle:horizontal { background: #536c94; border-radius: 4px; min-width: 26px; }
+        QScrollBar::handle:vertical { background: #536c94; border-radius: 4px; min-height: 26px; }
+        QScrollBar::handle:hover { background: #7592bc; }
+        QScrollBar::add-line, QScrollBar::sub-line {
+            background: transparent; border: none; width: 0; height: 0; }
+        QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
     ]]
     local function metric(title,value)
         return '<span style="font-size:12px;color:#a6b1c5">'..title..'</span>&nbsp;&nbsp; '..
@@ -552,7 +558,8 @@ local function main()
         Geometry=geometry,MinimumSize={720,560},StyleSheet=theme},ui:VGroup{Spacing=8,Weight=1,
         ui:VGroup{Weight=0,Spacing=4,
             ui:Label{Text='优化媒体检测',StyleSheet='font-size: 22px; font-weight: bold;'},
-            ui:Label{Text='当前项目：'..project:GetName(),StyleSheet='color: #adb8ca; font-size: 13px;'}},
+            ui:Label{Text='当前项目：'..project:GetName(),TextFormat='PlainText',
+                StyleSheet='color: #adb8ca; font-size: 13px;'}},
         ui:HGroup{Weight=0,Spacing=12,
             ui:Label{ID='DFProjectsStat',Text=metric('已索引项目','—'),StyleSheet=cardStyle,MinimumSize={0,48},MaximumSize={16777215,56}},
             ui:Label{ID='DFGroupsStat',Text=metric('优化媒体分组','—'),StyleSheet=cardStyle,MinimumSize={0,48},MaximumSize={16777215,56}},
@@ -590,8 +597,25 @@ local function main()
     end
     setupHeader()
     local function updateTree()
-        items.DFList:Clear();bindings={};setupHeader()
-        local displayed={}
+        local byProject,unknown={},{}
+        for _,group in ipairs(state.groups) do
+            local seen={}
+            for _,match in ipairs(group.row.matches) do
+                local id=match.project.id
+                if not seen[id] then
+                    seen[id]=true
+                    local entry=byProject[id]
+                    if not entry then
+                        entry={groups={},labels={},total=0}
+                        byProject[id]=entry
+                    end
+                    entry.groups[#entry.groups+1]=group
+                    entry.labels[group.key]=table.concat(match.names,' / ')
+                    entry.total=entry.total+group.row.allocated
+                end
+            end
+            if not next(seen) then unknown[#unknown+1]=group end
+        end
         local function addGroup(parent,group,names)
             local row=group.row
             local child=items.DFList:NewItem()
@@ -600,29 +624,18 @@ local function main()
             parent:AddChild(child);bindings[#bindings+1]={item=child,groups={group}}
         end
         for _,p in ipairs(state.catalog.projects) do
-            local groups,total={},0
-            local labels={}
-            for _,group in ipairs(state.groups) do
-                for _,match in ipairs(group.row.matches) do
-                    if match.project.id==p.id then
-                        groups[#groups+1]=group;total=total+group.row.allocated
-                        labels[group.key]=table.concat(match.names,' / ')
-                        displayed[group.key]=true;break
-                    end
-                end
-            end
+            local entry=byProject[p.id] or {groups={},labels={},total=0}
+            local groups=entry.groups
             local parent=items.DFList:NewItem()
             parent.Text[0]=(p.current and '● 当前：' or '')..p.name
-            parent.Text[1]=tostring(#groups)..' 个分组';parent.Text[2]=M.size(total)
+            parent.Text[1]=tostring(#groups)..' 个分组';parent.Text[2]=M.size(entry.total)
             parent.Text[3]=p.library
             parent.Expanded=p.current or #groups>0
             items.DFList:AddTopLevelItem(parent);bindings[#bindings+1]={item=parent,groups=groups}
             for _,group in ipairs(groups) do
-                addGroup(parent,group,labels[group.key])
+                addGroup(parent,group,entry.labels[group.key])
             end
         end
-        local unknown={}
-        for _,group in ipairs(state.groups) do if not displayed[group.key] then unknown[#unknown+1]=group end end
         if #unknown>0 then
             local parent=items.DFList:NewItem();parent.Text[0]='未确认归属';parent.Text[1]=#unknown..' 个分组';parent.Expanded=true
             items.DFList:AddTopLevelItem(parent);bindings[#bindings+1]={item=parent,groups=unknown}
@@ -631,7 +644,6 @@ local function main()
     end
     local function refresh()
         state=nil;bindings={};items.DFList:Clear();enable()
-        setupHeader()
         items.DFEmpty.Text='正在读取项目库和缓存位置，请稍候…'
         items.DFScan.Enabled=false;items.DFScan.Text='正在扫描…'
         items.DFProjectsStat.Text=metric('已索引项目','—');items.DFGroupsStat.Text=metric('优化媒体分组','—')

@@ -2,6 +2,7 @@
 
 from base64 import b64decode
 from dataclasses import dataclass
+from functools import lru_cache
 from html import escape
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
@@ -703,11 +704,9 @@ def subtitle_color(effect):
     return tuple(round(channel / 257) for channel in (red, green, blue, alpha))
 
 
-def read_style_color(style, kind):
+def read_style_color(effects, kind):
     if kind == "subtitle":
-        effects = effect_records(style)[1] if style else {}
         return subtitle_color(effects.get(136, b""))[:3]
-    _, effects = title_effect_records(style)
     document = rich_document(effects[PRIMARY_EFFECT[kind]])[-1]
     start, end = title_color_span(document)
     return tuple(bytes.fromhex(document[start + 4:end].decode("utf-16-le")[-6:]))
@@ -1031,9 +1030,14 @@ QComboBox::down-arrow { image: url("@COMBO_ARROW@"); width: 14px; height: 10px; 
 QComboBox QAbstractItemView {
     background: #29364d;
     color: #edf3ff;
+    outline: 0;
+    border: 1px solid #4b5d79;
     selection-background-color: #395b94;
     selection-color: #ffffff;
 }
+QComboBox QAbstractItemView::item { min-height: 24px; padding: 3px 7px; }
+QComboBox QAbstractItemView::item:hover { background: #344664; }
+QComboBox QAbstractItemView::item:selected { background: #395b94; color: #ffffff; }
 QTreeWidget {
     background: #242e42;
     alternate-background-color: #2d394f;
@@ -1229,32 +1233,29 @@ def show_panel(resolve_app, fusion_app, host):
     for column, width in enumerate((183, 200, 132)):
         chooser.ColumnWidth[column] = width
 
-    def target_kind():
-        return current_target
-
     def selected_preset():
         return next(((index, preset) for index, preset in enumerate(presets)
-                     if preset.name == selected_name and target_kind() in preset.styles),
+                     if preset.name == selected_name and current_target in preset.styles),
                     (len(presets), None))
 
-    def preview_font(preset):
-        kind = target_kind()
+    @lru_cache(maxsize=256)
+    def style_preview(kind, blob):
         try:
-            _, effects = effect_records(preset.styles[kind])
-            return read_style_font(effects[PRIMARY_EFFECT[kind]], kind)
+            effects = effect_records(blob)[1] if blob else {}
         except (ImportError, KeyError, TypeError, ValueError, struct.error):
-            return ""
-
-    def preview_color(preset):
-        kind = target_kind()
+            return "", None
         try:
-            return read_style_color(preset.styles[kind], kind)
-        except (ImportError, KeyError, TypeError, ValueError, struct.error):
-            return None
+            family = read_style_font(effects[PRIMARY_EFFECT[kind]], kind)
+        except (KeyError, TypeError, ValueError, struct.error):
+            family = ""
+        try:
+            rgb = read_style_color(effects, kind)
+        except (KeyError, TypeError, ValueError, struct.error):
+            rgb = None
+        return family, rgb
 
     def update_row_sample(item, preset):
-        family = preview_font(preset)
-        rgb = preview_color(preset)
+        family, rgb = style_preview(current_target, preset.styles[current_target])
         item.Text[1] = "示例字幕 Aa 123" if family or rgb is not None else "—"
         font = {"PixelSize": 16}
         if family:
@@ -1313,8 +1314,7 @@ def show_panel(resolve_app, fusion_app, host):
         if not preset:
             widgets["preview"].Text = "选择一个预设，查看字体和字色。"
             return
-        family = preview_font(preset)
-        rgb = preview_color(preset)
+        family, rgb = style_preview(current_target, preset.styles[current_target])
         if not family and rgb is None:
             widgets["preview"].Text = "此预设没有可预览的字体或字色。"
             return
@@ -1336,7 +1336,7 @@ def show_panel(resolve_app, fusion_app, host):
         if not item or not hasattr(item, "Text"):
             return
         name = item.Text[0]
-        if name == selected_name or not any(preset.name == name and target_kind() in preset.styles for preset in presets):
+        if name == selected_name or not any(preset.name == name and current_target in preset.styles for preset in presets):
             return
         had_pending_delete = pending_delete is not None
         pending_delete = None
@@ -1351,7 +1351,7 @@ def show_panel(resolve_app, fusion_app, host):
         nonlocal selected_name, rebuilding_list, pending_delete
         rebuilding_list = True
         pending_delete = None
-        kind = target_kind()
+        kind = current_target
         visible = [item for item in presets if kind in item.styles]
         selected_name = name if any(item.name == name for item in visible) else None
         try:
@@ -1392,10 +1392,10 @@ def show_panel(resolve_app, fusion_app, host):
         if pending_delete != preset.name:
             pending_delete = preset.name
             update_buttons()
-            set_panel_status(status, f"删除 {TARGET_NAMES[target_kind()]}预设「{preset.name}」？")
+            set_panel_status(status, f"删除 {TARGET_NAMES[current_target]}预设「{preset.name}」？")
             return
         try:
-            remaining = without_preset_style(presets, index, target_kind())
+            remaining = without_preset_style(presets, index, current_target)
             presets = write_shared_presets(path, subtitle_path, presets, remaining)
             refresh_presets()
             set_panel_status(status, f"已删除预设「{preset.name}」。", "success")
@@ -1448,7 +1448,7 @@ def show_panel(resolve_app, fusion_app, host):
             else:
                 timeline_index, track = selected_target()
                 style = capture_style(resolve_app, timelines[timeline_index], track)
-            replacement = SharedPreset(name, {target_kind(): style})
+            replacement = SharedPreset(name, {current_target: style})
             presets, name = store_shared_preset(path, subtitle_path, presets, index, replacement)
             refresh_presets(name)
             set_panel_status(status, f"已保存样式「{name}」。", "success")
@@ -1465,7 +1465,7 @@ def show_panel(resolve_app, fusion_app, host):
             if not preset:
                 raise ValueError("请先选择要重命名的样式。")
             name = widgets["name"].Text.strip()
-            replacement = SharedPreset(name, {target_kind(): preset.styles[target_kind()]})
+            replacement = SharedPreset(name, {current_target: preset.styles[current_target]})
             presets, name = store_shared_preset(path, subtitle_path, presets, index, replacement)
             refresh_presets(name)
             set_panel_status(status, f"已重命名为「{name}」。", "success")
@@ -1482,7 +1482,7 @@ def show_panel(resolve_app, fusion_app, host):
             _, preset = selected_preset()
             if not preset:
                 raise ValueError("请先选择要套用的样式。")
-            kind = target_kind()
+            kind = current_target
             style = Preset(preset.name, preset.styles[kind], kind)
             attributes = None if to_text else selected_attributes()
             if attributes == set():

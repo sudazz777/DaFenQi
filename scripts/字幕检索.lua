@@ -112,7 +112,8 @@ local function main()
         }),
         ui:HGroup({Weight = 0, Spacing = 8}, {
             ui:Label{Text = '关键词', MinimumSize = {62, 0}, Weight = 0},
-            ui:LineEdit{ID = 'Query', PlaceholderText = '输入字幕文字或时间码', Events = {ReturnPressed = true}},
+            ui:LineEdit{ID = 'Query', PlaceholderText = '输入字幕文字或时间码',
+                Events = {ReturnPressed = true, TextChanged = true}},
             ui:Button{ID = 'Search', Text = '检索', StyleSheet = primary, Weight = 0},
         }),
         ui:Tree{ID = 'Results', ColumnCount = 2, RootIsDecorated = false, AlternatingRowColors = true,
@@ -133,10 +134,10 @@ local function main()
     header.Text[1] = '字幕'
     tree:SetHeaderItem(header)
     tree.ColumnWidth[0] = 140
-    tree.ColumnWidth[1] = 380
+    tree.ColumnWidth[1] = 320
 
     local timelineID, trackCount = nil, -1
-    local rows, resultTrack = {}, nil
+    local rows, resultTrack, resultQuery = {}, nil, nil
     local refreshing = false
 
     local function current_timeline()
@@ -145,7 +146,7 @@ local function main()
     end
 
     local function clear_results()
-        rows, resultTrack = {}, nil
+        rows, resultTrack, resultQuery = {}, nil, nil
         tree:Clear()
         items.Go.Enabled = false
     end
@@ -190,12 +191,17 @@ local function main()
         end
         resultTrack = items.Track.CurrentIndex + 1
         local query = items.Query.Text or ''
+        resultQuery = query
+        -- Only these characters can start a match in the timecode prefix.
+        local searchTimecode = query:match('^[%d:; ]') ~= nil
         for _, clip in ipairs(timeline:GetItemListInTrack('subtitle', resultTrack) or {}) do
-            local start = clip:GetStart()
-            local timecode = format(start)
             local text = clip:GetName() or ''
-            if (timecode .. ' ' .. text):find(query, 1, true) then
-                rows[#rows + 1] = {id = clip:GetUniqueId(), start = start, timecode = timecode, text = text}
+            if searchTimecode or text:find(query, 1, true) then
+                local start = clip:GetStart()
+                local timecode = format(start)
+                if not searchTimecode or (timecode .. ' ' .. text):find(query, 1, true) then
+                    rows[#rows + 1] = {id = clip:GetUniqueId(), start = start, timecode = timecode, text = text}
+                end
             end
         end
         table.sort(rows, function(left, right) return left.start < right.start end)
@@ -221,6 +227,11 @@ local function main()
         if not timeline or timeline:GetUniqueId() ~= timelineID then
             refresh_source(timeline)
             items.Status.Text = '当前时间线已切换，请重新检索。'
+            return
+        end
+        if resultQuery ~= (items.Query.Text or '') or resultTrack ~= items.Track.CurrentIndex + 1 then
+            clear_results()
+            items.Status.Text = '检索条件已变化，请重新检索。'
             return
         end
         if not row then return end
@@ -251,10 +262,16 @@ local function main()
     window.On.Close.Clicked = close
     window.On.Search.Clicked = search
     window.On.Query.ReturnPressed = search
+    window.On.Query.TextChanged = function()
+        if resultQuery ~= nil and resultQuery ~= (items.Query.Text or '') then
+            clear_results()
+            items.Status.Text = '按回车或点击「检索」查看新关键词的结果。'
+        end
+    end
     window.On.Results.ItemDoubleClicked = go_to_result
     window.On.Go.Clicked = go_to_result
     window.On.Track.CurrentIndexChanged = function()
-        if not refreshing then
+        if not refreshing and (resultTrack == nil or resultTrack ~= items.Track.CurrentIndex + 1) then
             clear_results()
             items.Status.Text = '按回车或点击「检索」查看选中字幕轨。'
         end

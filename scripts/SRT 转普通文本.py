@@ -213,8 +213,7 @@ def color_in_title_rich_text(rich, rgba):
     return b"".join(records)
 
 
-def inherited_subtitle_text(cue_effects):
-    rich = effect_parameters(cue_effects.get(138, b"")).get(144)
+def inherited_subtitle_text(rich):
     if rich is None:
         return None
     doc = message_value(message_value(message_value(rich, 3), 1), 8)
@@ -244,26 +243,26 @@ def track_title_style(effects):
         "italic": "1" if italic else "0",
         "strokeColor": "0 0 0 1", "strokeWidth": "1", "lineSpacing": "0",
     }
-    stroke = effect_parameters(effects.get(56, b"")).get(24)
-    if stroke:
-        width = message_value(message_value(message_value(stroke, 3), 1), 1) / 2
+    stroke = effect_parameters(effects.get(56, b"")).get(24, b"")
+    explicit_width = next((value for field, value, _ in message_fields(stroke) if field == 3), None)
+    if explicit_width is not None:
+        width = message_value(message_value(explicit_width, 1), 1) / 2
         style["strokeWidth"] = f"{width:g}"
     return style
 
 
-def native_title_effects(track_effects, cue_effects, donor_effects):
+def native_title_effects(track_effects, cue_effects, rich_override, donor_effects):
     from compression import zstd
 
     track = effect_parameters(track_effects.get(136, b""))
-    cue = effect_parameters(cue_effects.get(138, b""))
     donor = donor_effects[48]
     rich = effect_parameters(donor)[15]
-    if 144 in cue and inherited_subtitle_text(cue_effects) is None:
+    if rich_override is not None:
         # Subtitle and Text use the same rich document format with different
         # parameter IDs. Copy the document, including all character runs.
-        _, cursor = read_varint(cue[144], 0)
-        _, cursor = read_varint(cue[144], cursor)
-        rich = b"\x08\x0f" + cue[144][cursor:]
+        _, cursor = read_varint(rich_override, 0)
+        _, cursor = read_varint(rich_override, cursor)
+        rich = b"\x08\x0f" + rich_override[cursor:]
     elif (rgba := subtitle_rgba(track)) is not None:
         # Resolve's FCPXML importer creates the title but ignores fontColor.
         rich = color_in_title_rich_text(rich, rgba)
@@ -294,26 +293,17 @@ def archive_sequence(archive):
     # Resolve writes C++ type names into DRT XML tags, which XML parsers reject.
     readable = QUALIFIED_DRT_TAG.sub(lambda tag: tag[1] + tag[2].replace(b"::", b"__"), data)
     try:
-        return path, ET.fromstring(readable)
+        return path, data, ET.fromstring(readable)
     except ET.ParseError as error:
         line, column = error.position
         raise ValueError(f"Resolve 时间线归档的 XML 无法解析（第 {line} 行，第 {column} 列）。") from error
 
 
-def append_title_tracks(source_drt, donor_drt, destination, subtitle_index, expected_spans):
+def append_title_tracks(source_drt, donor_drt, destination, subtitle_index, source_path,
+                        sequence_id, track_effects, cues):
     with ZipFile(source_drt) as source, ZipFile(donor_drt) as donor, ZipFile(destination, "w") as output:
-        sequence_path, source_sequence = archive_sequence(source)
-        donor_path, donor_sequence = archive_sequence(donor)
-        donor_names = {tag[2].replace(b"::", b"__"): tag[2] for tag in QUALIFIED_DRT_TAG.finditer(donor.read(donor_path))}
-        track = source_sequence.findall("SubtitleTrackVec/Element/Sm2TiTrack")[subtitle_index - 1]
-        track_effects = read_effects(track.findtext("FieldsBlob"))
-        cues = {}
-        for cue in track.findall("Items/Element/Sm2TiGenerator"):
-            start = int(cue.findtext("Start"))
-            cues[start, start + int(cue.findtext("Duration"))] = cue
-        if not expected_spans <= cues.keys():
-            raise ValueError("字幕归档里的起止帧与时间线上读取的字幕不一致。")
-        sequence_id = source_sequence.findtext("VideoTrackVec/Element/Sm2TiTrack/Sequence") or track.findtext("Sequence")
+        _, donor_data, donor_sequence = archive_sequence(donor)
+        donor_names = {tag[2].replace(b"::", b"__"): tag[2] for tag in QUALIFIED_DRT_TAG.finditer(donor_data)}
         added = []
         imported_spans = set()
         for node in donor_sequence.findall("VideoTrackVec/Element"):
@@ -325,11 +315,11 @@ def append_title_tracks(source_drt, donor_drt, destination, subtitle_index, expe
                     raise ValueError("生成的片段缺少普通「文本」参数。")
                 start = int(clip.findtext("Start"))
                 span = (start, start + int(clip.findtext("Duration")))
-                if span not in expected_spans or span in imported_spans:
+                if span not in cues or span in imported_spans:
                     raise ValueError("生成的标题出现意外或重复的起止帧。")
                 effects = clip.find("EffectFiltersBA")
-                cue_effects = read_effects(cues[span].findtext("EffectFiltersBA"))
-                effects.text = native_title_effects(track_effects, cue_effects, read_effects(effects.text))
+                cue_effects, rich_override = cues[span]
+                effects.text = native_title_effects(track_effects, cue_effects, rich_override, read_effects(effects.text))
                 imported_spans.add(span)
             node.find("Sm2TiTrack/Sequence").text = sequence_id
             suffix = f" {len(added) + 1}" if added else ""
@@ -339,11 +329,11 @@ def append_title_tracks(source_drt, donor_drt, destination, subtitle_index, expe
                 serialized = re.sub(rb"(</?)([A-Za-z_][\w.-]*)(?=[\s/>])",
                                     lambda tag: tag[1] + donor_names.get(tag[2], tag[2]), serialized)
             added.append(serialized)
-        if not added or imported_spans != expected_spans:
+        if not added or imported_spans != cues.keys():
             raise ValueError("字幕归档里的文字数量与生成的标题不一致。")
         for entry in source.infolist():
             data = source.read(entry)
-            if entry.filename == sequence_path:
+            if entry.filename == source_path:
                 tracks = b"\n".join(added)
                 if b"</VideoTrackVec>" in data:
                     data = data.replace(b"</VideoTrackVec>", tracks + b"\n</VideoTrackVec>", 1)
@@ -514,14 +504,26 @@ def convert_subtitle_track(resolve_app, subtitle_index, *, selected_only=False):
             if not source.Export(str(source_drt), resolve_app.EXPORT_DRT, resolve_app.EXPORT_NONE):
                 raise ValueError("无法读取当前时间线的字幕样式。")
             with ZipFile(source_drt) as archive:
-                _, sequence = archive_sequence(archive)
+                source_path, _, sequence = archive_sequence(archive)
                 track = sequence.findall("SubtitleTrackVec/Element/Sm2TiTrack")[subtitle_index - 1]
-                style = track_title_style(read_effects(track.findtext("FieldsBlob")))
+                sequence_id = sequence.findtext("VideoTrackVec/Element/Sm2TiTrack/Sequence") or track.findtext("Sequence")
+                track_effects = read_effects(track.findtext("FieldsBlob"))
+                style = track_title_style(track_effects)
+                cues = {}
                 overrides = {}
                 for item in track.findall("Items/Element/Sm2TiGenerator"):
-                    text = inherited_subtitle_text(read_effects(item.findtext("EffectFiltersBA")))
+                    start = int(item.findtext("Start"))
+                    span = (start, start + int(item.findtext("Duration")))
+                    if span not in expected_spans:
+                        continue
+                    effects = read_effects(item.findtext("EffectFiltersBA"))
+                    rich = effect_parameters(effects.get(138, b"")).get(144)
+                    text = inherited_subtitle_text(rich)
+                    cues[span] = (effects, rich if text is None else None)
                     if text is not None:
-                        overrides[int(item.findtext("Start")) - settings.start] = text
+                        overrides[start - settings.start] = text
+                if expected_spans != cues.keys():
+                    raise ValueError("字幕归档里的起止帧与时间线上读取的字幕不一致。")
                 clips = [Clip(clip.start, clip.end, overrides.get(clip.start, clip.text)) for clip in clips]
             xml = folder / "titles.fcpxml"
             donor_name = f"普通文本转换源-{suffix}"
@@ -531,7 +533,8 @@ def convert_subtitle_track(resolve_app, subtitle_index, *, selected_only=False):
             if not donor or not donor.Export(str(donor_drt), resolve_app.EXPORT_DRT, resolve_app.EXPORT_NONE):
                 raise ValueError("无法生成普通「文本」片段。")
             target = folder / (candidate_name + ".drt")
-            added_tracks = append_title_tracks(source_drt, donor_drt, target, subtitle_index, expected_spans)
+            added_tracks = append_title_tracks(source_drt, donor_drt, target, subtitle_index, source_path,
+                                               sequence_id, track_effects, cues)
             if not pool.SetCurrentFolder(destination_bin):
                 raise ValueError("无法打开原时间线所在的媒体池文件夹。")
             candidate = pool.ImportTimelineFromFile(str(target))
@@ -607,13 +610,14 @@ QComboBox, QLineEdit, QPushButton {
     min-height: 19px;
 }
 QComboBox:hover, QLineEdit:focus, QPushButton:hover { border-color: #88a4d2; }
+QComboBox:focus { border-color: #9cb7e0; }
 QPushButton:pressed { background: #222c40; }
 QComboBox:disabled, QLineEdit:disabled, QPushButton:disabled {
     color: #8290a7;
     background: #263042;
     border-color: #3d4b62;
 }
-QComboBox { padding-right: 12px; }
+QComboBox { padding-right: 34px; }
 QComboBox::drop-down {
     subcontrol-origin: border;
     subcontrol-position: top right;
@@ -632,8 +636,14 @@ QComboBox::down-arrow {
 QComboBox QAbstractItemView {
     background: #29364d;
     color: #edf3ff;
+    outline: 0;
+    border: 1px solid #4b5d79;
     selection-background-color: #395b94;
+    selection-color: #ffffff;
 }
+QComboBox QAbstractItemView::item { min-height: 24px; padding: 3px 7px; }
+QComboBox QAbstractItemView::item:hover { background: #344664; }
+QComboBox QAbstractItemView::item:selected { background: #395b94; color: #ffffff; }
 """
 HEADING_STYLE = "font-size: 22px; font-weight: bold; color: #f1f6ff;"
 CAPTION_STYLE = "color: #afbed5;"
@@ -689,8 +699,7 @@ def set_panel_status(widget, message, kind="ready"):
 def show_panel(resolve_app, fusion_app, host):
     ui = fusion_app.UIManager
     existing = ui.FindWindow(WINDOW_ID)
-    if existing:
-        existing.Show()
+    if existing and existing.Visible:
         existing.Raise()
         return
     dispatcher = host.UIDispatcher(ui)
