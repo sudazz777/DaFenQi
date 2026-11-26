@@ -265,6 +265,7 @@ if (...) == 'DaFenQiCore' then
     return {analyze = analyze, mark_timeline = mark_timeline, write_click_track = write_click_track}
 end
 
+local arrowPath
 local function main()
     local app = rawget(_G, 'resolve') or bmd.scriptapp('Resolve')
     local manager = assert(app:GetProjectManager(), '无法连接 Resolve。')
@@ -274,7 +275,21 @@ local function main()
     for _, existing in pairs(ui:FindWindows(id) or {}) do
         if existing.Visible then existing:Raise(); return end
     end
-    local stylesheet = [[
+    -- Same chevron pixels as the SRT panels, embedded for standalone installation.
+    local arrow = table.concat({
+        '89504e470d0a1a0a0000000d494844520000000e0000000a080600000084d96fc7',
+        '000000514944415478da63b8f4f03b033998811a1a770171351ec5d55035281ab9',
+        '80f83910ffc7a1b91a2af71caa16c546231c9a913519e1f223ba66ac9a70050eb',
+        '266ac9af0852a4c33564d84a243128aa91b8f00e18e8d2847c8d00f0000000049',
+        '454e44ae426082',
+    })
+    arrowPath = assert(os.tmpname(), '无法创建面板图标文件。')
+    local icon = assert(io.open(arrowPath, 'wb'), '无法打开面板图标文件。')
+    local written = icon:write((arrow:gsub('..', function(byte) return string.char(tonumber(byte, 16)) end)))
+    local closed = icon:close()
+    assert(written and closed, '无法写入面板图标。')
+    local iconUrl = arrowPath:gsub('\\', '\\\\'):gsub('"', '\\"')
+    local stylesheet = ([[
         QWidget { background-color: #191f2c; color: #edf3ff; font-size: 13px; }
         QDialog, QMainWindow { background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
             stop:0 #2b3c57, stop:0.55 #222a3a, stop:1 #171c28); }
@@ -284,9 +299,24 @@ local function main()
             border-radius: 10px; padding: 6px 12px; min-height: 18px; }
         QPushButton:hover, QComboBox:hover { border-color: #88a4d2; }
         QPushButton:disabled { color: #8290a7; background: #263042; border-color: #3d4b62; }
-        QPushButton#Create:enabled { background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-            stop:0 #5188e9, stop:1 #325fc1); border-color: #6a9af1; border-radius: 12px; font-weight: bold; }
+        QComboBox { padding-right: 34px; }
+        QComboBox::drop-down { subcontrol-origin: border; subcontrol-position: top right;
+            width: 28px; margin: 2px 2px 2px 0; border: none; background-color: rgba(38, 51, 74, 64);
+            border-top-right-radius: 8px; border-bottom-right-radius: 8px; }
+        QComboBox::down-arrow { image: url("@ARROW@"); width: 14px; height: 10px; }
+        QComboBox QAbstractItemView { background: #29364d; color: #edf3ff; outline: 0;
+            border: 1px solid #4b5d79; selection-background-color: #395b94; selection-color: #ffffff; }
+        QComboBox QAbstractItemView::item { min-height: 24px; padding: 3px 7px; }
+        QComboBox QAbstractItemView::item:hover { background: #344664; }
+        QComboBox QAbstractItemView::item:selected { background: #395b94; color: #ffffff; }
         QCheckBox { color: #c5d4e9; spacing: 6px; }
+    ]]):gsub('@ARROW@', function() return iconUrl end)
+    local primary = [[
+        QPushButton { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #5188e9, stop:1 #325fc1);
+            border-color: #6a9af1; border-radius: 12px; color: #ffffff; font-weight: bold; }
+        QPushButton:hover { background: #5687e0; }
+        QPushButton:pressed { background: #2b55a7; }
+        QPushButton:disabled { background: #303e57; border-color: #4b5c77; color: #8290a7; }
     ]]
     local dispatcher = bmd.UIDispatcher(ui)
     local window = dispatcher:AddWindow({ID = id, WindowTitle = '自动踩点', StyleSheet = stylesheet,
@@ -315,7 +345,7 @@ local function main()
         ui:HGroup({Weight = 0, Spacing = 8}, {
             ui:Button{ID = 'Close', Text = '关闭', Weight = 0},
             ui:HGap{0, 1},
-            ui:Button{ID = 'Create', Text = '创建节拍标记', Enabled = false, Weight = 0},
+            ui:Button{ID = 'Create', Text = '创建节拍标记', StyleSheet = primary, Enabled = false, Weight = 0},
         }),
     }))
     local items = window:GetItems()
@@ -386,4 +416,5 @@ local function main()
 end
 
 local ok, message = pcall(main)
+if arrowPath then os.remove(arrowPath) end
 if not ok then print('DaFenQi 自动踩点：' .. tostring(message)) end
