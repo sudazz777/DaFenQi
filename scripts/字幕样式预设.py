@@ -267,7 +267,12 @@ def check_timeline_dependencies(project, timeline, media_id):
 
 def timeline_signature(timeline):
     settings = timeline.GetSettings()
-    format_keys = ("timelineFrameRate", "timelineResolutionWidth", "timelineResolutionHeight", "timelineDropFrameTimecode")
+    start_timecode = timeline.GetStartTimecode()
+    rate = str(settings.get("timelineFrameRate") or "").split()
+    dimensions = tuple(str(settings.get(key) or "") for key in ("timelineResolutionWidth", "timelineResolutionHeight"))
+    drop_frame = (str(settings.get("timelineDropFrameTimecode")).lower() in ("1", "true")
+                  or ";" in start_timecode or "DF" in rate)
+    timeline_format = (float(rate[0]) if rate else None, dimensions, drop_frame)
     tracks = {}
     for kind in ("video", "audio", "subtitle"):
         for index in range(1, timeline.GetTrackCount(kind) + 1):
@@ -275,11 +280,41 @@ def timeline_signature(timeline):
             for item in timeline.GetItemListInTrack(kind, index) or []:
                 media = item.GetMediaPoolItem()
                 path = media.GetClipProperty("File Path") if media else None
+                if isinstance(path, str) and os.path.isabs(path) and os.path.exists(path):
+                    path = os.path.realpath(path)
                 items.append((item.GetName(), item.GetStart(), item.GetEnd(), item.GetSourceStartFrame(),
                               item.GetClipEnabled(), path))
             tracks[kind, index] = (timeline.GetTrackName(kind, index), timeline.GetIsTrackLocked(kind, index),
                                    timeline.GetIsTrackEnabled(kind, index), sorted(items, key=repr))
-    return timeline.GetStartTimecode(), timeline.GetEndFrame(), tuple(settings.get(key) for key in format_keys), tracks
+    return start_timecode.replace(";", ":"), timeline.GetEndFrame(), timeline_format, tracks
+
+
+def verify_imported_timeline(timeline, expected):
+    actual = timeline_signature(timeline)
+    for field, before, after in zip(("起始时间码", "结束位置", "帧率或分辨率"), expected, actual):
+        if before != after:
+            raise ValueError(f"导入后{field}发生变化（{before} → {after}）。原时间线已保留。")
+    old_tracks, new_tracks = expected[3], actual[3]
+    if old_tracks.keys() != new_tracks.keys():
+        raise ValueError("导入后视频、音频或字幕轨数量发生变化。原时间线已保留。")
+    labels = {"video": "V", "audio": "A", "subtitle": "ST"}
+    for (kind, index), (name, locked, enabled, items) in old_tracks.items():
+        new_name, new_locked, new_enabled, new_items = new_tracks[kind, index]
+        label = f"{labels[kind]}{index}"
+        if len(items) != len(new_items):
+            raise ValueError(f"导入后 {label} 片段数发生变化（{len(items)} → {len(new_items)}）。原时间线已保留。")
+        for before, after in zip(items, new_items):
+            for field, value, restored in zip(("名称", "起点", "终点", "源入点", "启用状态", "媒体链接"), before, after):
+                if value != restored:
+                    raise ValueError(f"导入后 {label} 第 {before[1]} 帧片段的{field}发生变化。原时间线已保留。")
+        if new_name != name:
+            timeline.SetTrackName(kind, index, name)
+        if new_enabled != enabled:
+            timeline.SetTrackEnable(kind, index, enabled)
+        if new_locked != locked:
+            timeline.SetTrackLock(kind, index, locked)
+    if timeline_signature(timeline) != expected:
+        raise ValueError("导入后无法恢复原轨道的名称、锁定或显示状态。原时间线已保留。")
 
 
 def apply_style(resolve_app, project, timeline, index, preset, attributes=None):
@@ -324,8 +359,7 @@ def apply_style(resolve_app, project, timeline, index, preset, attributes=None):
             candidate = pool.ImportTimelineFromFile(str(styled))
             if not candidate or not project.SetCurrentTimeline(candidate):
                 raise ValueError("Resolve 无法打开套用样式的时间线。")
-            if timeline_signature(candidate) != expected:
-                raise ValueError("套用样式后的轨道或片段校验未通过。")
+            verify_imported_timeline(candidate, expected)
             if style_signature(capture_style(resolve_app, candidate, index)) != style_signature(style):
                 raise ValueError("Resolve 读回的字幕样式与预期不一致。")
             current_bin = find_timeline_bin(pool.GetRootFolder(), candidate.GetMediaPoolItem().GetUniqueId())
@@ -934,8 +968,9 @@ def apply_selected_title_style(resolve_app, project, timeline, target, preset, a
             if not candidate or candidate.GetUniqueId() == timeline.GetUniqueId():
                 candidate = None
                 raise ValueError("Resolve 没有生成独立的结果时间线。")
-            if not project.SetCurrentTimeline(candidate) or timeline_signature(candidate) != signature:
-                raise ValueError("结果时间线的轨道或片段校验未通过。")
+            if not project.SetCurrentTimeline(candidate):
+                raise ValueError("Resolve 无法打开套用样式的时间线。")
+            verify_imported_timeline(candidate, signature)
             actual = read_title_blob(resolve_app, candidate, target, folder / "verified.drt")
             if not title_styles_match(intended, actual):
                 raise ValueError("Resolve 未能原样读回标题样式，未应用更改。")

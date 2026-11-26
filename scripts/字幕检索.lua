@@ -1,0 +1,234 @@
+-- DaFenQi implementation of the timeline subtitle search from Sunday映像.
+local function frame_formatter(timeline)
+    local rate = tonumber(tostring(timeline:GetSetting('timelineFrameRate')):match('^%d+%.?%d*'))
+    local h, m, s, separator, f = (timeline:GetStartTimecode() or ''):match(
+        '^(%d+):(%d+):(%d+)([:;])(%d+)$')
+    local start = timeline:GetStartFrame()
+    if not rate or rate < 1 or not h or not start then return nil end
+
+    local fps = math.floor(rate + 0.5)
+    local drop = 0
+    local dropSetting = tostring(timeline:GetSetting('timelineDropFrameTimecode'))
+    if separator == ';' or dropSetting == '1' or dropSetting == 'true' then
+        if fps % 30 ~= 0 then return nil end
+        drop = fps / 15
+    end
+    local startMinute = tonumber(h) * 60 + tonumber(m)
+    local offset = (startMinute * 60 + tonumber(s)) * fps + tonumber(f)
+    offset = offset - drop * (startMinute - math.floor(startMinute / 10)) - start
+    local tenMinutes = fps * 600 - 9 * drop
+    return function(frame)
+        local position = math.floor(frame + offset) % (144 * tenMinutes)
+        if drop > 0 then
+            local skipped = math.max(0, math.floor((position % tenMinutes - drop) / (60 * fps - drop)))
+            position = position + drop * (9 * math.floor(position / tenMinutes) + skipped)
+        end
+        return string.format('%02d:%02d:%02d%s%02d', math.floor(position / (3600 * fps)),
+            math.floor(position / (60 * fps)) % 60, math.floor(position / fps) % 60,
+            drop > 0 and ';' or ':', position % fps)
+    end
+end
+
+local function main()
+    local app = rawget(_G, 'resolve') or bmd.scriptapp('Resolve')
+    local manager = assert(app:GetProjectManager(), '无法连接 Resolve。')
+    local ui = app:Fusion().UIManager
+    local windowID = 'DaFenQiSubtitleSearch'
+    for _, window in pairs(ui:FindWindows(windowID) or {}) do
+        if window.Visible then
+            window:Raise()
+            return
+        end
+    end
+
+    local theme = [[
+        QWidget { background-color: #191f2c; color: #edf3ff; font-size: 13px; }
+        QDialog, QMainWindow { background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+            stop:0 #2b3c57, stop:0.55 #222a3a, stop:1 #171c28); }
+        QLabel { background: transparent; border: none; }
+        QPushButton, QComboBox, QLineEdit { background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+            stop:0 #394860, stop:1 #2a3549); border: 1px solid #4b5d79; border-radius: 10px;
+            padding: 6px 12px; min-height: 18px; }
+        QPushButton:hover, QComboBox:hover, QLineEdit:focus { border-color: #88a4d2; }
+        QPushButton:pressed { background: #222c40; }
+        QPushButton:disabled, QComboBox:disabled { color: #8290a7; background: #263042; }
+        QPushButton#Search { background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+            stop:0 #5188e9, stop:1 #325fc1); border-color: #6a9af1; border-radius: 12px; font-weight: bold; }
+        QPushButton#Search:hover { background: #5687e0; }
+        QTreeWidget { background: #222c3e; alternate-background-color: #29354a;
+            border: 1px solid #465b79; border-radius: 11px; padding: 4px;
+            selection-background-color: #395b94; selection-color: #fff; }
+        QTreeWidget::item { min-height: 26px; padding: 3px 7px; }
+        QHeaderView::section { background: #33435c; color: #d3e0f5;
+            border: none; border-bottom: 1px solid #4e607c; padding: 6px 7px; font-weight: bold; }
+    ]]
+    local dispatcher = bmd.UIDispatcher(ui)
+    local window = dispatcher:AddWindow({
+        ID = windowID, WindowTitle = '字幕检索', Geometry = {180, 160, 670, 500},
+        MinimumSize = {510, 390}, StyleSheet = theme,
+    }, ui:VGroup({Spacing = 10}, {
+        ui:Label{Text = '字幕检索', StyleSheet = 'font-size: 22px; font-weight: bold;', Weight = 0},
+        ui:Label{ID = 'Timeline', TextFormat = 'PlainText', StyleSheet = 'color: #afbed5;', Weight = 0},
+        ui:HGroup({Weight = 0, Spacing = 8}, {
+            ui:Label{Text = '字幕轨', MinimumSize = {62, 0}, Weight = 0},
+            ui:ComboBox{ID = 'Track', Weight = 1},
+        }),
+        ui:HGroup({Weight = 0, Spacing = 8}, {
+            ui:Label{Text = '关键词', MinimumSize = {62, 0}, Weight = 0},
+            ui:LineEdit{ID = 'Query', PlaceholderText = '输入字幕文字或时间码', Events = {ReturnPressed = true}},
+            ui:Button{ID = 'Search', Text = '检索', Weight = 0},
+        }),
+        ui:Tree{ID = 'Results', ColumnCount = 2, RootIsDecorated = false, AlternatingRowColors = true,
+            SelectionMode = 'SingleSelection', Events = {ItemDoubleClicked = true}},
+        ui:Label{ID = 'Status', TextFormat = 'PlainText', WordWrap = true, MinimumSize = {0, 42},
+            StyleSheet = 'QLabel {background: #27344a; color: #cad8ef; border: 1px solid #4b607f;'
+                .. 'border-radius: 10px; padding: 6px 8px;}', Weight = 0},
+        ui:HGroup({Weight = 0, Spacing = 8}, {
+            ui:Button{ID = 'Close', Text = '关闭', Weight = 0},
+            ui:HGap{0, 1},
+            ui:Button{ID = 'Go', Text = '转到所选字幕', Enabled = false, Weight = 0},
+        }),
+    }))
+    local items = window:GetItems()
+    local tree = items.Results
+    local header = tree:NewItem()
+    header.Text[0] = '时间码'
+    header.Text[1] = '字幕'
+    tree:SetHeaderItem(header)
+    tree.ColumnWidth[0] = 140
+    tree.ColumnWidth[1] = 380
+
+    local timelineID, trackCount = nil, -1
+    local rows, resultTrack = {}, nil
+    local refreshing = false
+
+    local function current_timeline()
+        local project = manager:GetCurrentProject()
+        return project and project:GetCurrentTimeline()
+    end
+
+    local function clear_results()
+        rows, resultTrack = {}, nil
+        tree:Clear()
+        items.Go.Enabled = false
+    end
+
+    local function refresh_source(timeline)
+        local id = timeline and timeline:GetUniqueId()
+        local count = timeline and timeline:GetTrackCount('subtitle') or 0
+        items.Timeline.Text = timeline and ('当前时间线 · ' .. timeline:GetName()) or '请打开一条时间线'
+        if timelineID ~= id or trackCount ~= count then
+            refreshing = true
+            timelineID, trackCount = id, count
+            clear_results()
+            items.Track:Clear()
+            for index = 1, count do
+                local name = timeline:GetTrackName('subtitle', index) or ''
+                items.Track:AddItem(string.format('ST%d · %s', index, name))
+            end
+            if count == 0 then items.Track:AddItem('没有字幕轨') end
+            items.Track.Enabled = count > 0
+            refreshing = false
+        end
+    end
+
+    local function selected_result()
+        local selected = tree:SelectedItems() or {}
+        local item = selected[1] or tree:CurrentItem()
+        if item then return rows[tree:IndexOfTopLevelItem(item) + 1] end
+    end
+
+    local function search()
+        local timeline = current_timeline()
+        refresh_source(timeline)
+        clear_results()
+        if trackCount == 0 or not timeline then
+            items.Status.Text = '当前时间线没有可检索的字幕轨。'
+            return
+        end
+        local format = frame_formatter(timeline)
+        if not format then
+            items.Status.Text = '无法读取当前时间线的帧率或起始时间码。'
+            return
+        end
+        resultTrack = items.Track.CurrentIndex + 1
+        local query = items.Query.Text or ''
+        for _, clip in ipairs(timeline:GetItemListInTrack('subtitle', resultTrack) or {}) do
+            local start = clip:GetStart()
+            local timecode = format(start)
+            local text = clip:GetName() or ''
+            if (timecode .. ' ' .. text):find(query, 1, true) then
+                rows[#rows + 1] = {id = clip:GetUniqueId(), start = start, timecode = timecode, text = text}
+            end
+        end
+        table.sort(rows, function(left, right) return left.start < right.start end)
+        local resultItems = {}
+        for index, row in ipairs(rows) do
+            local item = tree:NewItem()
+            item.Text[0], item.Text[1] = row.timecode, row.text
+            resultItems[index] = item
+        end
+        if #resultItems == 0 then
+            items.Status.Text = '没有找到匹配的字幕。'
+            return
+        end
+        tree:AddTopLevelItems(resultItems)
+        resultItems[1].Selected = true
+        items.Go.Enabled = true
+        items.Status.Text = string.format('找到 %d 条字幕。双击结果可跳转。', #rows)
+    end
+
+    local function go_to_result()
+        local timeline = current_timeline()
+        local row = selected_result()
+        if not timeline or timeline:GetUniqueId() ~= timelineID then
+            refresh_source(timeline)
+            items.Status.Text = '当前时间线已切换，请重新检索。'
+            return
+        end
+        if not row then return end
+        local format = frame_formatter(timeline)
+        if format and format(row.start) == row.timecode then
+            for _, clip in ipairs(timeline:GetItemListInTrack('subtitle', resultTrack) or {}) do
+                if clip:GetUniqueId() == row.id and clip:GetStart() == row.start and clip:GetName() == row.text then
+                    timeline:SetCurrentTimecode(row.timecode)
+                    local current = timeline:GetCurrentTimecode() or ''
+                    if current:gsub(';', ':') == row.timecode:gsub(';', ':') then
+                        items.Status.Text = '已跳转到 ' .. row.timecode
+                    else
+                        items.Status.Text = 'Resolve 未能跳转到 ' .. row.timecode
+                    end
+                    return
+                end
+            end
+        end
+        clear_results()
+        items.Status.Text = '所选字幕已变化，请重新检索。'
+    end
+
+    local function close()
+        dispatcher:ExitLoop()
+    end
+
+    window.On[windowID].Close = close
+    window.On.Close.Clicked = close
+    window.On.Search.Clicked = search
+    window.On.Query.ReturnPressed = search
+    window.On.Results.ItemDoubleClicked = go_to_result
+    window.On.Go.Clicked = go_to_result
+    window.On.Track.CurrentIndexChanged = function()
+        if not refreshing then
+            clear_results()
+            items.Status.Text = '按回车或点击「检索」查看选中字幕轨。'
+        end
+    end
+    refresh_source(current_timeline())
+    items.Status.Text = trackCount > 0 and '输入关键词后检索。留空可列出整条字幕轨。'
+        or '打开含字幕轨的时间线后点击「检索」。'
+    window:Show()
+    dispatcher:RunLoop()
+    window:Hide()
+end
+
+local ok, message = pcall(main)
+if not ok then print('DaFenQi 字幕检索：' .. tostring(message)) end

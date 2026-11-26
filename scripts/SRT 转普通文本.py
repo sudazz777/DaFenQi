@@ -17,6 +17,7 @@ WINDOW_ID = "com.srt-to-basic-text.panel"
 XML_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
 EFFECT_FIELD_NAME = "EffectFiltersBA".encode("utf-16-be")
 EFFECT_FIELD = struct.pack(">I", len(EFFECT_FIELD_NAME)) + EFFECT_FIELD_NAME
+QUALIFIED_DRT_TAG = re.compile(rb"(</?)([A-Za-z_][\w.-]*(?:::[A-Za-z_][\w.-]*)+)(?=[\s/>])")
 FRACTIONAL_RATES = {
     "23.976": Fraction(24000, 1001), "23.98": Fraction(24000, 1001),
     "29.97": Fraction(30000, 1001), "47.952": Fraction(48000, 1001),
@@ -288,13 +289,22 @@ def archive_sequence(archive):
     names = [name for name in archive.namelist() if name.startswith("SeqContainer/") and name.endswith(".xml")]
     if len(names) != 1:
         raise ValueError("无法读取这条时间线的 Resolve 归档结构。")
-    return names[0], ET.fromstring(archive.read(names[0]))
+    path = names[0]
+    data = archive.read(path)
+    # Resolve writes C++ type names into DRT XML tags, which XML parsers reject.
+    readable = QUALIFIED_DRT_TAG.sub(lambda tag: tag[1] + tag[2].replace(b"::", b"__"), data)
+    try:
+        return path, ET.fromstring(readable)
+    except ET.ParseError as error:
+        line, column = error.position
+        raise ValueError(f"Resolve 时间线归档的 XML 无法解析（第 {line} 行，第 {column} 列）。") from error
 
 
 def append_title_tracks(source_drt, donor_drt, destination, subtitle_index, expected_spans):
     with ZipFile(source_drt) as source, ZipFile(donor_drt) as donor, ZipFile(destination, "w") as output:
         sequence_path, source_sequence = archive_sequence(source)
-        _, donor_sequence = archive_sequence(donor)
+        donor_path, donor_sequence = archive_sequence(donor)
+        donor_names = {tag[2].replace(b"::", b"__"): tag[2] for tag in QUALIFIED_DRT_TAG.finditer(donor.read(donor_path))}
         track = source_sequence.findall("SubtitleTrackVec/Element/Sm2TiTrack")[subtitle_index - 1]
         track_effects = read_effects(track.findtext("FieldsBlob"))
         cues = {}
@@ -324,7 +334,11 @@ def append_title_tracks(source_drt, donor_drt, destination, subtitle_index, expe
             node.find("Sm2TiTrack/Sequence").text = sequence_id
             suffix = f" {len(added) + 1}" if added else ""
             node.find("Sm2TiTrack/UserDefinedName").text = f"ST{subtitle_index} 普通文本{suffix}"
-            added.append(ET.tostring(node, encoding="utf-8"))
+            serialized = ET.tostring(node, encoding="utf-8")
+            if donor_names:
+                serialized = re.sub(rb"(</?)([A-Za-z_][\w.-]*)(?=[\s/>])",
+                                    lambda tag: tag[1] + donor_names.get(tag[2], tag[2]), serialized)
+            added.append(serialized)
         if not added or imported_spans != expected_spans:
             raise ValueError("字幕归档里的文字数量与生成的标题不一致。")
         for entry in source.infolist():

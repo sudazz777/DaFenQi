@@ -5,9 +5,13 @@ set -euo pipefail
 operation='@OPERATION@'
 install_files=(@INSTALL_FILES@)
 legacy_files=(@LEGACY_FILES@)
-managed_files=("${install_files[@]}" "${legacy_files[@]}")
+managed_files=("${install_files[@]}" ${legacy_files[@]+"${legacy_files[@]}"})
+package_name='@PACKAGE_NAME@'
 scripts_dir="$HOME/Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion/Scripts/Utility"
 trash_root="$HOME/.Trash"
+original_paths=(@ORIGINAL_PATHS@)
+original_hashes=(@ORIGINAL_HASHES@)
+original_backups=(@ORIGINAL_BACKUPS@)
 
 show_message() {
     printf '%s\n' "$2"
@@ -21,7 +25,7 @@ APPLESCRIPT
 }
 
 if [[ "$(uname -s)" != Darwin ]]; then
-    show_message 'DaFenQi' '此程序仅支持 macOS。'
+    show_message "$package_name" '此程序仅支持 macOS。'
     exit 1
 fi
 
@@ -42,7 +46,7 @@ fail() {
 }
 
 cleanup() {
-    local status=$? name target
+    local status=$? name target index
     local rollback_failed=0
     if [[ "$status" -ne 0 ]]; then
         if [[ "$operation" == install && -n "$stage_dir" ]]; then
@@ -60,6 +64,14 @@ cleanup() {
             for name in "${managed_files[@]}"; do
                 [[ -f "$saved_dir/$name" ]] || continue
                 target="$scripts_dir/$name"
+                if [[ -e "$target" || -L "$target" ]] || ! mv "$saved_dir/$name" "$target"; then
+                    rollback_failed=1
+                fi
+            done
+            for index in "${!original_paths[@]}"; do
+                name="${original_backups[$index]}"
+                target="${original_paths[$index]}"
+                [[ -f "$saved_dir/$name" ]] || continue
                 if [[ -e "$target" || -L "$target" ]] || ! mv "$saved_dir/$name" "$target"; then
                     rollback_failed=1
                 fi
@@ -90,6 +102,20 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' HUP TERM
 
+check_original() {
+    local target="$1" expected="$2" checksum
+    [[ -f "$target" && ! -L "$target" && ! -L "${target%/*}" ]] || return 1
+    checksum="$(/usr/bin/shasum -a 256 "$target" 2>/dev/null || true)"
+    [[ "${checksum%% *}" == "$expected" ]]
+}
+
+found_originals=('') # Keep the Bash 3.2 array initialized when no old file exists.
+for index in "${!original_paths[@]}"; do
+    if check_original "${original_paths[$index]}" "${original_hashes[$index]}"; then
+        found_originals+=("$index")
+    fi
+done
+
 if [[ "$operation" == install ]]; then
     for name in "${install_files[@]}"; do
         payload="$bundle_dir/scripts/$name"
@@ -97,10 +123,12 @@ if [[ "$operation" == install ]]; then
             fail "缺少插件脚本 ${name}。请完整解压 ZIP 后再运行。"
     done
     mkdir -p "$scripts_dir" || fail '无法创建 Resolve 用户脚本目录。'
-elif [[ ! -d "$scripts_dir" ]]; then
+elif [[ ! -d "$scripts_dir" && "${#found_originals[@]}" -eq 1 ]]; then
     title='无需删除'
-    message='没有找到已安装的 DaFenQi 插件。'
+    message="没有找到已安装的 $package_name。"
     exit 0
+elif [[ "${#found_originals[@]}" -gt 1 ]]; then
+    mkdir -p "$scripts_dir" || fail '无法创建 Resolve 用户脚本目录。'
 fi
 
 if mkdir "$lock_dir" 2>/dev/null; then
@@ -116,6 +144,22 @@ for name in "${managed_files[@]}"; do
 $target"
 done
 
+move_original() {
+    local index="$1"
+    local target="${original_paths[$index]}"
+    check_original "$target" "${original_hashes[$index]}" || fail "旧版脚本已变化，请重新运行。
+$target"
+    mv "$target" "$saved_dir/${original_backups[$index]}" || fail "无法移动旧版脚本。请检查此文件的权限：
+$target"
+}
+
+prepare_trash() {
+    if [[ -z "$saved_dir" ]]; then
+        mkdir -p "$trash_root" || fail '无法访问废纸篓。'
+        saved_dir="$(mktemp -d "$trash_root/DaFenQi.XXXXXX")" || fail '无法在废纸篓创建恢复目录。'
+    fi
+}
+
 if [[ "$operation" == install ]]; then
     work_dir="$(mktemp -d "$scripts_dir/.DaFenQi-assets.XXXXXX")" || fail '无法创建安装暂存目录。'
     stage_dir="$work_dir/待安装"
@@ -130,11 +174,16 @@ if [[ "$operation" == install ]]; then
             fail "无法复制或校验 ${name}。"
         planned+=("$name")
     done
-    for name in "${legacy_files[@]}" "${planned[@]}"; do
+    for name in ${legacy_files[@]+"${legacy_files[@]}"} "${planned[@]}"; do
         if [[ -n "$name" && -f "$scripts_dir/$name" ]]; then
             mv "$scripts_dir/$name" "$saved_dir/$name" || fail "无法备份 ${name}。"
             backup_count=$((backup_count + 1))
         fi
+    done
+    for index in "${found_originals[@]}"; do
+        [[ -n "$index" ]] || continue
+        move_original "$index"
+        backup_count=$((backup_count + 1))
     done
     for name in "${planned[@]}"; do
         [[ -n "$name" ]] || continue
@@ -142,7 +191,7 @@ if [[ "$operation" == install ]]; then
             fail "无法安装 ${name}。请检查脚本目录是否正在被其他安装程序使用。"
     done
     title='安装完成'
-    message='全部插件已就绪。重启 DaVinci Resolve Studio 后，在「工作区 → 脚本 → Utility」中打开。'
+    message="$package_name 已就绪。重启 DaVinci Resolve Studio 后，在「工作区 → 脚本 → Utility」中打开。"
     if [[ "$backup_count" -gt 0 ]]; then
         message="$message
 
@@ -152,20 +201,22 @@ $saved_dir"
 else
     for name in "${managed_files[@]}"; do
         [[ -f "$scripts_dir/$name" ]] || continue
-        if [[ -z "$saved_dir" ]]; then
-            mkdir -p "$trash_root" || fail '无法访问废纸篓。'
-            saved_dir="$(mktemp -d "$trash_root/DaFenQi.XXXXXX")" || fail '无法在废纸篓创建恢复目录。'
-        fi
+        prepare_trash
         mv "$scripts_dir/$name" "$saved_dir/$name" || fail "无法删除 ${name}。"
+    done
+    for index in "${found_originals[@]}"; do
+        [[ -n "$index" ]] || continue
+        prepare_trash
+        move_original "$index"
     done
     if [[ -n "$saved_dir" ]]; then
         title='删除完成'
-        message="已将 DaFenQi 插件脚本移到废纸篓。重启 Resolve Studio 后，脚本菜单会更新。
+        message="已将 $package_name 的脚本移到废纸篓。重启 Resolve Studio 后，脚本菜单会更新。
 
 需要恢复时，可取回以下目录里的脚本并放回 Resolve 用户脚本目录。
 $saved_dir"
     else
         title='无需删除'
-        message='没有找到已安装的 DaFenQi 插件。'
+        message="没有找到已安装的 $package_name。"
     fi
 fi
