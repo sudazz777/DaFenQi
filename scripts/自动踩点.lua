@@ -1,4 +1,4 @@
--- DaFenQi macOS beat detection, timeline markers and click-track export.
+-- DaFenQi macOS beat detection, clip markers and click-track export.
 local function unsigned(bytes, position, count)
     local value = 0
     for index = count - 1, 0, -1 do value = value * 256 + bytes:byte(position + index) end
@@ -215,54 +215,61 @@ end
 
 local function file_path(media)
     local name = media and media:GetClipProperty('File Path')
+    if type(name) == 'table' then name = name['File Path'] end
     return type(name) == 'string' and name:gsub('^/Volumes/Macintosh HD/', '/') or nil
 end
 
-local function mark_timeline(timeline, path, beats, mode, late)
+local function mark_audio_clips(timeline, path, beats, mode, late)
     local rate = tonumber(tostring(timeline:GetSetting('timelineFrameRate')):match('^%d+%.?%d*'))
     assert(rate and rate > 0, '无法获取时间线帧率。')
-    local start = timeline:GetStartFrame()
-    local locations, matched = {}, false
+    local locations, clips = {}, {}
     path = path:gsub('^/Volumes/Macintosh HD/', '/')
+    for index, seconds in ipairs(beats) do
+        if mode == 0 or index % 2 == mode % 2 then
+            local frame = math.floor(seconds * rate + 0.5) + (late and 1 or 0)
+            locations[frame] = locations[frame] or index
+        end
+    end
     for index = 1, timeline:GetTrackCount('audio') do
         for _, item in ipairs(timeline:GetItemListInTrack('audio', index) or {}) do
             if file_path(item:GetMediaPoolItem()) == path then
-                matched = true
-                local begin, finish = item:GetStart() - start, item:GetEnd() - start
-                local offset = begin - item:GetLeftOffset()
-                for beatIndex, seconds in ipairs(beats) do
-                    if mode == 0 or beatIndex % 2 == mode % 2 then
-                        local relative = seconds * rate
-                        local frame = math.floor(relative + 0.5) + offset + (late and 1 or 0)
-                        if frame >= begin and frame < finish then locations[frame] = beatIndex end
-                    end
-                end
+                clips[#clips + 1] = item
             end
         end
     end
-    assert(matched, '请先把选中的音乐放到当前时间线的音轨。')
-    local existing = timeline:GetMarkers() or {}
-    local added, occupied = 0, 0
-    for frame, beatIndex in pairs(locations) do
-        if existing[frame] then
-            occupied = occupied + 1
-        else
-            local color = beatIndex % 2 == 1 and 'Blue' or 'Cyan'
-            timeline:AddMarker(frame, color, 'Beat ' .. beatIndex, 'DaFenQi 自动踩点', 1,
-                'DaFenQiBeat:' .. frame)
+    assert(#clips > 0, '请先把选中的音乐放到当前时间线的音轨。')
+    local added, occupied, failed = 0, 0, 0
+    for _, clip in ipairs(clips) do
+        -- Clip marker frames use the source position in timeline-rate frames, including trimmed parts.
+        local sourceLength = clip:GetLeftOffset() + clip:GetDuration() + clip:GetRightOffset()
+        local existing = clip:GetMarkers() or {}
+        local pending = {}
+        for frame, beatIndex in pairs(locations) do
+            if frame >= 0 and frame < sourceLength then
+                if existing[frame] then
+                    occupied = occupied + 1
+                else
+                    local color = beatIndex % 2 == 1 and 'Blue' or 'Cyan'
+                    clip:AddMarker(frame, color, 'Beat ' .. beatIndex, 'DaFenQi 自动踩点', 1,
+                        'DaFenQiBeat:' .. frame)
+                    pending[frame] = true
+                end
+            end
+        end
+        local actual = clip:GetMarkers() or {}
+        for frame in pairs(pending) do
+            if actual[frame] and actual[frame].customData == 'DaFenQiBeat:' .. frame then
+                added = added + 1
+            else
+                failed = failed + 1
+            end
         end
     end
-    local actual = timeline:GetMarkers() or {}
-    for frame in pairs(locations) do
-        if not existing[frame] and actual[frame] and actual[frame].customData == 'DaFenQiBeat:' .. frame then
-            added = added + 1
-        end
-    end
-    return added, occupied
+    return added, occupied, failed
 end
 
 if (...) == 'DaFenQiCore' then
-    return {analyze = analyze, mark_timeline = mark_timeline, write_click_track = write_click_track}
+    return {analyze = analyze, mark_audio_clips = mark_audio_clips, write_click_track = write_click_track}
 end
 
 local arrowPath
@@ -322,7 +329,7 @@ local function main()
     local window = dispatcher:AddWindow({ID = id, WindowTitle = '自动踩点', StyleSheet = stylesheet,
         Geometry = {184, 160, 650, 380}, MinimumSize = {490, 320}}, ui:VGroup({Spacing = 10}, {
         ui:Label{Text = '自动踩点', StyleSheet = 'font-size: 22px; font-weight: bold;', Weight = 0},
-        ui:Label{Text = '检测音乐节拍，在时间线上打点或导出节拍音频。', StyleSheet = 'color: #afbed5;',
+        ui:Label{Text = '检测音乐节拍，在音乐片段上打标记或导出节拍音频。', StyleSheet = 'color: #afbed5;',
             Weight = 0, WordWrap = true},
         ui:HGroup({Weight = 0, Spacing = 8}, {
             ui:Label{Text = '音乐文件', MinimumSize = {64, 0}, Weight = 0},
@@ -345,7 +352,7 @@ local function main()
         ui:HGroup({Weight = 0, Spacing = 8}, {
             ui:Button{ID = 'Close', Text = '关闭', Weight = 0},
             ui:HGap{0, 1},
-            ui:Button{ID = 'Create', Text = '创建节拍标记', StyleSheet = primary, Enabled = false, Weight = 0},
+            ui:Button{ID = 'Create', Text = '给音乐片段打点', StyleSheet = primary, Enabled = false, Weight = 0},
         }),
     }))
     local items = window:GetItems()
@@ -355,7 +362,7 @@ local function main()
     local function update_actions()
         local export = items.Mode.CurrentIndex == 3
         items.Late.Enabled = not export
-        items.Create.Text = export and '导出 WAV' or '创建节拍标记'
+        items.Create.Text = export and '导出 WAV' or '给音乐片段打点'
         items.Create.Enabled = analysis ~= nil
     end
 
@@ -395,9 +402,11 @@ local function main()
             local timeline = project and project:GetCurrentTimeline()
             assert(timeline, '请打开一条时间线。')
             if app:GetCurrentPage() ~= 'edit' then app:OpenPage('edit') end
-            local count, skipped = mark_timeline(timeline, file, beats, items.Mode.CurrentIndex, items.Late.Checked)
-            if count == 0 and skipped == 0 then return '可见音频范围内没有可添加的节拍。' end
-            return string.format('已添加 %d 个标记 · 跳过 %d 个已有标记', count, skipped)
+            local count, skipped, failed = mark_audio_clips(timeline, file, beats, items.Mode.CurrentIndex, items.Late.Checked)
+            if count == 0 and skipped == 0 and failed == 0 then return '音乐片段没有可添加的节拍。' end
+            local message = string.format('音乐片段已添加 %d 个标记 · 跳过 %d 个已有标记', count, skipped)
+            if failed > 0 then message = message .. string.format(' · %d 个未写入', failed) end
+            return message
         end)
         if not ok then items.Status.Text = '操作失败 · ' .. tostring(message)
         elseif message then items.Status.Text = message end
