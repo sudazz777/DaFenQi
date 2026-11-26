@@ -61,7 +61,10 @@ def build(output_dir):
                      "普通文本之间还可以单独勾选「字色」。字幕轨整套样式包含轨道字色。\n"
                      "字幕轨模式：选择时间线及字幕轨，校验通过后覆盖目标时间线。\n"
                      "普通文本模式：在剪辑页选中一条普通「文本」标题，再在时间线副本套用。"
-                     if plugin_id in LEGACY_NAMES else "")
+                     if plugin_id in LEGACY_NAMES else
+                     "\n\n转换字幕\n插件先校验转换结果，再删除原时间线，并让结果沿用原名。\n"
+                     "若其他时间线引用原时间线，或渲染队列中有对应任务，插件会停止替换。\n"
+                     "选择整轨转换会隐藏原字幕轨。转换选中字幕只隐藏对应的片段。")
             add_file(archive, base + "安装说明.txt", GUIDE.format(name=name, extra=extra).encode("utf-8"))
 
 

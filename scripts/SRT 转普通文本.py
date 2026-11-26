@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from uuid import uuid4
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 import re
@@ -80,18 +81,6 @@ def write_timeline(path, name, settings, clips, style):
         ET.SubElement(style_def, "text-style", style)
         last_end = clip.end
     path.write_bytes(b'<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE fcpxml>\n' + ET.tostring(xml, encoding="utf-8"))
-
-
-def result_name(project, stem):
-    names = {project.GetTimelineByIndex(i).GetName() for i in range(1, project.GetTimelineCount() + 1)}
-    stem = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", stem)[:80].strip() or "字幕"
-    base = f"{stem} - 普通文本"
-    name = base
-    suffix = 2
-    while name in names:
-        name = f"{base} {suffix}"
-        suffix += 1
-    return name
 
 
 def encode_varint(value):
@@ -285,7 +274,49 @@ def append_title_tracks(source_drt, donor_drt, destination, subtitle_index, expe
         return len(added)
 
 
-def verify_overlay(source, output, expected_spans, added_tracks):
+def find_timeline_bin(folder, media_id):
+    if any(item.GetUniqueId() == media_id for item in folder.GetClipList() or []):
+        return folder
+    for child in folder.GetSubFolderList() or []:
+        found = find_timeline_bin(child, media_id)
+        if found:
+            return found
+    return None
+
+
+def check_timeline_dependencies(project, source_id, media_id, source_name):
+    if project.IsRenderingInProgress():
+        raise ValueError("当前项目正在渲染，请在渲染结束后转换。")
+    if any(job.get("TimelineName") == source_name for job in project.GetRenderJobList() or []):
+        raise ValueError(f"渲染队列中有「{source_name}」的任务，请先移除该任务，再转换字幕。")
+    for index in range(1, project.GetTimelineCount() + 1):
+        timeline = project.GetTimelineByIndex(index)
+        if timeline.GetUniqueId() == source_id:
+            continue
+        for kind in ("video", "audio"):
+            for track in range(1, timeline.GetTrackCount(kind) + 1):
+                for item in timeline.GetItemListInTrack(kind, track) or []:
+                    media = item.GetMediaPoolItem()
+                    if media and media.GetUniqueId() == media_id:
+                        raise ValueError(f"「{timeline.GetName()}」正在引用「{source_name}」，无法替换原时间线。")
+
+
+def timeline_contains(project, timeline_id):
+    return any(project.GetTimelineByIndex(i).GetUniqueId() == timeline_id
+               for i in range(1, project.GetTimelineCount() + 1))
+
+
+def track_signature(timeline, kind, index):
+    clips = []
+    for item in timeline.GetItemListInTrack(kind, index) or []:
+        media = item.GetMediaPoolItem()
+        clips.append((item.GetName(), item.GetStart(), item.GetEnd(), item.GetSourceStartFrame(),
+                      item.GetSourceEndFrame(), item.GetClipEnabled(), media.GetUniqueId() if media else None))
+    return (timeline.GetTrackName(kind, index), timeline.GetIsTrackLocked(kind, index),
+            timeline.GetIsTrackEnabled(kind, index), sorted(clips, key=repr))
+
+
+def verify_overlay(source, output, tracks, markers, expected_spans, added_tracks):
     source_videos = source.GetTrackCount("video")
     if output.GetTrackCount("video") != source_videos + added_tracks:
         raise ValueError("生成的普通文本轨数量与预期不同。")
@@ -296,11 +327,10 @@ def verify_overlay(source, output, expected_spans, added_tracks):
         if kind != "video" and output.GetTrackCount(kind) != count:
             raise ValueError("生成的时间线缺少原有音频轨或字幕轨。")
         for index in range(1, count + 1):
-            def spans(timeline):
-                return sorted((item.GetName(), item.GetStart(), item.GetEnd())
-                              for item in timeline.GetItemListInTrack(kind, index) or [])
-            if spans(source) != spans(output):
-                raise ValueError("生成的时间线中已有片段的位置发生变化。")
+            if tracks[kind, index] != track_signature(output, kind, index):
+                raise ValueError(f"生成的时间线中，原有轨道或片段发生变化（{kind} {index}）。")
+    if markers != (output.GetMarkers() or {}):
+        raise ValueError("生成的时间线中，原有标记发生变化。")
     actual = []
     for track in range(source_videos + 1, source_videos + added_tracks + 1):
         for item in output.GetItemListInTrack("video", track) or []:
@@ -334,7 +364,7 @@ def hide_source_subtitles(output, track, clip_spans, track_enabled):
                 for item in clips:
                     item.SetClipEnabled(False)
                     if item.GetClipEnabled():
-                        raise ValueError("无法隐藏结果时间线中已转换的字幕片段。")
+                        raise ValueError("无法隐藏已转换的字幕片段。")
             finally:
                 if was_locked and not output.SetTrackLock("subtitle", track, True):
                     raise ValueError("无法恢复结果时间线的字幕轨锁定状态。")
@@ -373,10 +403,29 @@ def convert_subtitle_track(resolve_app, subtitle_index, *, selected_only=False):
     if any(first.end > second.start for first, second in zip(clips, clips[1:])):
         raise ValueError("所选字幕轨包含互相重叠的片段。")
     pool = project.GetMediaPool()
+    source_name = source.GetName()
+    source_id = source.GetUniqueId()
+    media = source.GetMediaPoolItem()
+    if not media:
+        raise ValueError("在媒体池中找不到原时间线。")
+    media_id = media.GetUniqueId()
+    check_timeline_dependencies(project, source_id, media_id, source_name)
+    destination_bin = find_timeline_bin(pool.GetRootFolder(), media_id)
+    if not destination_bin:
+        raise ValueError("找不到原时间线所在的媒体池文件夹。")
+    previous_bin = pool.GetCurrentFolder()
     original_timecode = source.GetCurrentTimecode()
-    scope = " 选中字幕" if selected_only else ""
-    name = result_name(project, f"{source.GetName()} - ST{subtitle_index}{scope}")
+    markers = source.GetMarkers() or {}
+    marks = source.GetMarkInOut() or {}
+    tracks = {(kind, index): track_signature(source, kind, index)
+              for kind in ("video", "audio", "subtitle")
+              for index in range(1, source.GetTrackCount(kind) + 1)}
+    first_track = source.GetTrackCount("video") + 1
+    suffix = uuid4().hex[:12]
+    candidate_name = f"普通文本校验-{suffix}"
+    backup_name = f"普通文本待替换-{suffix}"
     donor = output = None
+    replacement_started = False
     try:
         with TemporaryDirectory(prefix="resolve-subtitle-track-") as folder:
             folder = Path(folder)
@@ -394,29 +443,73 @@ def convert_subtitle_track(resolve_app, subtitle_index, *, selected_only=False):
                         overrides[int(item.findtext("Start")) - settings.start] = text
                 clips = [Clip(clip.start, clip.end, overrides.get(clip.start, clip.text)) for clip in clips]
             xml = folder / "titles.fcpxml"
-            write_timeline(xml, name, settings, clips, style)
-            donor_name = result_name(project, "临时转换源")
+            donor_name = f"普通文本转换源-{suffix}"
+            write_timeline(xml, donor_name, settings, clips, style)
             donor = pool.ImportTimelineFromFile(str(xml), {"timelineName": donor_name, "importSourceClips": False})
             donor_drt = folder / "titles.drt"
             if not donor or not donor.Export(str(donor_drt), resolve_app.EXPORT_DRT, resolve_app.EXPORT_NONE):
                 raise ValueError("无法生成普通「文本」片段。")
-            target = folder / (name + ".drt")
+            target = folder / (candidate_name + ".drt")
             added_tracks = append_title_tracks(source_drt, donor_drt, target, subtitle_index, expected_spans)
-            output = pool.ImportTimelineFromFile(str(target))
-            if not output or not project.SetCurrentTimeline(output):
+            if not pool.SetCurrentFolder(destination_bin):
+                raise ValueError("无法打开原时间线所在的媒体池文件夹。")
+            candidate = pool.ImportTimelineFromFile(str(target))
+            if not candidate or candidate.GetUniqueId() == source_id:
+                raise ValueError("Resolve 无法创建可安全校验的转换结果。")
+            output = candidate
+            if not project.SetCurrentTimeline(output):
                 raise ValueError("Resolve 无法打开转换结果。")
-            verify_overlay(source, output, expected_spans, added_tracks)
+            verify_overlay(source, output, tracks, markers, expected_spans, added_tracks)
+            output_media = output.GetMediaPoolItem()
+            if not output_media or not any(item.GetUniqueId() == output_media.GetUniqueId()
+                                           for item in destination_bin.GetClipList() or []):
+                raise ValueError("转换结果没有放回原时间线所在的媒体池文件夹。")
+            if marks != (output.GetMarkInOut() or {}):
+                for kind in ("video", "audio"):
+                    if kind in marks:
+                        output.SetMarkInOut(marks[kind]["in"], marks[kind]["out"], kind)
+                    else:
+                        output.ClearMarkInOut(kind)
+                if marks != (output.GetMarkInOut() or {}):
+                    raise ValueError("无法恢复原时间线的入点和出点。")
             hide_source_subtitles(output, subtitle_index, expected_spans if selected_only else (), track_enabled)
             output.SetCurrentTimecode(original_timecode)
-    except Exception:
-        project.SetCurrentTimeline(source)
-        if output:
-            pool.DeleteTimelines([output])
-        raise
+            if output.GetCurrentTimecode() != original_timecode:
+                raise ValueError("无法恢复原时间线的播放头位置。")
+
+        donor_id = donor.GetUniqueId()
+        pool.DeleteTimelines([donor])
+        if timeline_contains(project, donor_id):
+            raise ValueError("无法清除临时转换源。")
+        donor = None
+        check_timeline_dependencies(project, source_id, media_id, source_name)
+        replacement_started = True
+        if not source.SetName(backup_name) or source.GetName() != backup_name:
+            raise ValueError("无法为转换结果腾出原时间线名称。")
+        if not output.SetName(source_name) or output.GetName() != source_name:
+            raise ValueError("无法将转换结果改成原时间线名称。")
+        pool.DeleteTimelines([source])
+        if timeline_contains(project, source_id):
+            raise ValueError("Resolve 无法删除原时间线。")
     finally:
+        if not replacement_started or timeline_contains(project, source_id):
+            project.SetCurrentTimeline(source)
+            if output:
+                if output.GetName() == source_name:
+                    output.SetName(candidate_name)
+                pool.DeleteTimelines([output])
+            if source.GetName() != source_name:
+                source.SetName(source_name)
         if donor:
             pool.DeleteTimelines([donor])
-    return output.GetName(), len(clips), source.GetTrackCount("video") + 1, subtitle_index
+        if previous_bin:
+            pool.SetCurrentFolder(previous_bin)
+    active = project.GetCurrentTimeline()
+    if not active or active.GetUniqueId() != output.GetUniqueId():
+        project.SetCurrentTimeline(output)
+    # Reapply after cleanup so the replacement opens at the original playhead.
+    output.SetCurrentTimecode(original_timecode)
+    return output.GetName(), len(clips), first_track, subtitle_index
 
 
 PANEL_STYLE = """
@@ -521,10 +614,8 @@ def show_panel(resolve_app, fusion_app, host):
         return
     dispatcher = host.UIDispatcher(ui)
     manager = resolve_app.GetProjectManager()
-    project = manager.GetCurrentProject()
-    timeline = project.GetCurrentTimeline() if project else None
-    number_of_tracks = timeline.GetTrackCount("subtitle") if timeline else 0
-    timeline_name = timeline.GetName() if timeline else "请先打开一条时间线"
+    timeline_id = None
+    track_names = None
     assets = TemporaryDirectory(prefix="dafenqi-ui-")
     window = dispatcher.AddWindow(
         {"ID": WINDOW_ID, "WindowTitle": "SRT 转普通文本",
@@ -532,16 +623,16 @@ def show_panel(resolve_app, fusion_app, host):
          "StyleSheet": panel_style(assets.name)},
         ui.VGroup({"Spacing": 10}, [
             ui.Label({"Text": "SRT 转普通文本", "StyleSheet": HEADING_STYLE, "Weight": 0}),
-            ui.Label({"Text": "在结果时间线生成可在检查器编辑的普通「文本」标题。",
+            ui.Label({"Text": "生成可在检查器编辑的普通「文本」。校验通过后替换原时间线，并沿用原名。",
                       "StyleSheet": CAPTION_STYLE, "WordWrap": True, "Weight": 0}),
             ui.Label({"Text": "转换来源", "StyleSheet": SECTION_STYLE, "Weight": 0}),
             ui.HGroup({"Weight": 0, "Spacing": 10}, [
                 ui.Label({"Text": "时间线", "MinimumSize": [68, 0], "Weight": 0}),
-                ui.Label({"Text": timeline_name, "TextFormat": "PlainText", "WordWrap": True}),
+                ui.Label({"ID": "timeline_name", "TextFormat": "PlainText", "WordWrap": True}),
             ]),
             ui.HGroup({"Weight": 0, "Spacing": 10}, [
                 ui.Label({"Text": "字幕轨", "MinimumSize": [68, 0], "Weight": 0}),
-                ui.ComboBox({"ID": "track", "Enabled": bool(number_of_tracks)}),
+                ui.ComboBox({"ID": "track"}),
             ]),
             ui.TextEdit({"ID": "status", "ReadOnly": True,
                          "MinimumSize": [0, 70], "MaximumSize": [16777215, 96], "Weight": 0}),
@@ -550,46 +641,67 @@ def show_panel(resolve_app, fusion_app, host):
                 ui.Button({"ID": "close", "Text": "关闭", "Weight": 0}),
                 ui.HGap(0, 1),
                 ui.Button({"ID": "convert_track", "Text": "转换整条字幕轨",
-                           "Enabled": bool(number_of_tracks), "Weight": 0}),
+                           "Weight": 0}),
                 ui.Button({"ID": "convert_selected", "Text": "转换选中字幕",
-                           "StyleSheet": PRIMARY_STYLE, "Enabled": bool(number_of_tracks), "Weight": 0}),
+                           "StyleSheet": PRIMARY_STYLE, "Weight": 0}),
             ]),
         ]),
     )
     widgets = window.GetItems()
-    for track in range(1, number_of_tracks + 1):
-        widgets["track"].AddItem(f"ST{track} · {timeline.GetTrackName('subtitle', track)}")
-    if not number_of_tracks:
-        widgets["track"].AddItem("没有字幕轨")
-
     status = widgets["status"]
-    if number_of_tracks:
-        set_panel_status(status, "请先在剪辑页选中字幕，再点「转换选中字幕」。也可以转换当前选定的整条字幕轨。")
-    else:
-        set_panel_status(status, "当前时间线没有可转换的字幕轨。请打开含字幕轨的时间线后重新运行。")
-
     buttons = (widgets["convert_selected"], widgets["convert_track"])
 
+    def refresh_timeline(timeline):
+        nonlocal timeline_id, track_names
+        widgets["timeline_name"].Text = timeline.GetName() if timeline else "请先打开一条时间线"
+        current_id = timeline.GetUniqueId() if timeline else None
+        names = tuple(timeline.GetTrackName("subtitle", track)
+                      for track in range(1, timeline.GetTrackCount("subtitle") + 1)) if timeline else ()
+        if timeline_id == current_id and track_names == names:
+            return False
+        timeline_id, track_names = current_id, names
+        chooser = widgets["track"]
+        chooser.Clear()
+        for index, name in enumerate(names, 1):
+            chooser.AddItem(f"ST{index} · {name}")
+        if not names:
+            chooser.AddItem("没有字幕轨")
+        chooser.Enabled = bool(names)
+        return True
+
+    project = manager.GetCurrentProject()
+    refresh_timeline(project.GetCurrentTimeline() if project else None)
+    if track_names:
+        set_panel_status(status, "请先在剪辑页选中字幕，再点「转换选中字幕」。也可以转换当前选定的整条字幕轨。")
+    else:
+        set_panel_status(status, "请打开含字幕轨的时间线，再点击转换。")
+
     def create_titles(selected_only):
+        nonlocal timeline_id
         for button in buttons:
             button.Enabled = False
         try:
             current_project = manager.GetCurrentProject()
             current = current_project.GetCurrentTimeline() if current_project else None
-            if not current or not timeline or current.GetUniqueId() != timeline.GetUniqueId():
-                raise ValueError("当前时间线已切换，请重新打开工具。")
+            changed = refresh_timeline(current)
+            if not track_names:
+                raise ValueError("请先打开含字幕轨的时间线。")
+            if changed and not selected_only and len(track_names) > 1:
+                set_panel_status(status, "已更新为当前时间线，请选择要转换的字幕轨，再点击转换。")
+                return
             name, count, first_track, subtitle_index = convert_subtitle_track(
                 resolve_app, widgets["track"].CurrentIndex + 1, selected_only=selected_only,
             )
-            visibility = (f"只隐藏了原 ST{subtitle_index} 中对应的字幕片段。" if selected_only
-                          else f"原 ST{subtitle_index} 已整轨隐藏。")
-            set_panel_status(status, f"已在「{name}」V{first_track} 生成 {count} 条普通「文本」。{visibility}",
+            timeline_id = current_project.GetCurrentTimeline().GetUniqueId()
+            visibility = (f"已隐藏 ST{subtitle_index} 中对应的字幕片段。" if selected_only
+                          else f"已隐藏整条 ST{subtitle_index}。")
+            set_panel_status(status, f"已替换「{name}」，V{first_track} 生成 {count} 条普通「文本」。{visibility}",
                              "success")
         except Exception as error:
             set_panel_status(status, f"转换失败：{error}", "error")
         finally:
             for button in buttons:
-                button.Enabled = bool(number_of_tracks)
+                button.Enabled = True
 
     window.On[WINDOW_ID].Close = lambda _: dispatcher.ExitLoop()
     window.On["close"].Clicked = lambda _: dispatcher.ExitLoop()
