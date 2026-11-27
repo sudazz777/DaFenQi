@@ -224,6 +224,8 @@ local function file_path(media)
     return type(name) == 'string' and name:gsub('^/Volumes/Macintosh HD/', '/') or nil
 end
 
+local markerColors = {'Blue', 'Cyan', 'Green', 'Yellow', 'Red', 'Pink', 'Purple', 'Fuchsia'}
+
 local function mark_audio_clips(timeline, path, beats, mode, late)
     local rate = tonumber(tostring(timeline:GetSetting('timelineFrameRate')):match('^%d+%.?%d*'))
     assert(rate and rate > 0, '无法获取时间线帧率。')
@@ -243,7 +245,7 @@ local function mark_audio_clips(timeline, path, beats, mode, late)
         end
     end
     assert(#clips > 0, '请先把选中的音乐放到当前时间线的音轨。')
-    local added, occupied, failed = 0, 0, 0
+    local added, occupied, failed, recolored = 0, 0, 0, 0
     for _, clip in ipairs(clips) do
         -- Clip marker frames use the source position in timeline-rate frames, including trimmed parts.
         local sourceLength = clip:GetLeftOffset() + clip:GetDuration() + clip:GetRightOffset()
@@ -251,26 +253,44 @@ local function mark_audio_clips(timeline, path, beats, mode, late)
         local pending = {}
         for frame, beatIndex in pairs(locations) do
             if frame >= 0 and frame < sourceLength then
-                if existing[frame] then
-                    occupied = occupied + 1
+                -- SundayImage uses the original beat index even when a mode skips alternate beats.
+                local color = markerColors[beatIndex % #markerColors + 1]
+                local name, tag = 'Beat ' .. beatIndex, 'DaFenQiBeat:' .. frame
+                local previous = existing[frame]
+                local legacyColor = beatIndex % 2 == 1 and 'Blue' or 'Cyan'
+                if not previous then
+                    clip:AddMarker(frame, color, name, 'DaFenQi 自动踩点', 1, tag)
+                    pending[frame] = {color = color}
+                elseif previous.customData == tag and previous.name == name and previous.color == legacyColor then
+                    if clip:DeleteMarkerAtFrame(frame) then
+                        clip:AddMarker(frame, color, name, previous.note, previous.duration, tag)
+                        pending[frame] = {color = color, previous = previous}
+                    else
+                        failed = failed + 1
+                    end
                 else
-                    local color = beatIndex % 2 == 1 and 'Blue' or 'Cyan'
-                    clip:AddMarker(frame, color, 'Beat ' .. beatIndex, 'DaFenQi 自动踩点', 1,
-                        'DaFenQiBeat:' .. frame)
-                    pending[frame] = true
+                    occupied = occupied + 1
                 end
             end
         end
         local actual = clip:GetMarkers() or {}
-        for frame in pairs(pending) do
-            if actual[frame] and actual[frame].customData == 'DaFenQiBeat:' .. frame then
-                added = added + 1
+        for frame, change in pairs(pending) do
+            local marker = actual[frame]
+            if marker and marker.customData == 'DaFenQiBeat:' .. frame and marker.color == change.color then
+                if change.previous then recolored = recolored + 1 else added = added + 1 end
             else
+                if not marker and change.previous then
+                    local previous = change.previous
+                    clip:AddMarker(frame, previous.color, previous.name, previous.note, previous.duration, previous.customData)
+                    local restored = (clip:GetMarkers() or {})[frame]
+                    assert(restored and restored.customData == previous.customData and restored.color == previous.color,
+                        string.format('第 %d 帧的旧节拍标记未能恢复。', frame))
+                end
                 failed = failed + 1
             end
         end
     end
-    return added, occupied, failed
+    return added, occupied, failed, recolored
 end
 
 if (...) == 'DaFenQiCore' then
@@ -409,9 +429,13 @@ local function main()
             local timeline = project and project:GetCurrentTimeline()
             assert(timeline, '请打开一条时间线。')
             if app:GetCurrentPage() ~= 'edit' then app:OpenPage('edit') end
-            local count, skipped, failed = mark_audio_clips(timeline, file, beats, items.Mode.CurrentIndex, items.Late.Checked)
-            if count == 0 and skipped == 0 and failed == 0 then return '音乐片段没有可添加的节拍。' end
+            local count, skipped, failed, recolored =
+                mark_audio_clips(timeline, file, beats, items.Mode.CurrentIndex, items.Late.Checked)
+            if count == 0 and skipped == 0 and failed == 0 and recolored == 0 then
+                return '音乐片段没有可添加的节拍。'
+            end
             local message = string.format('音乐片段已添加 %d 个标记 · 跳过 %d 个已有标记', count, skipped)
+            if recolored > 0 then message = message .. string.format(' · 更新 %d 个旧标记的颜色', recolored) end
             if failed > 0 then message = message .. string.format(' · %d 个未写入', failed) end
             return message
         end)
