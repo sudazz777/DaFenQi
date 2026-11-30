@@ -64,6 +64,8 @@ local function save_window_position(directory, path, geometry)
 end
 
 local arrowPath
+local pageSize = 200
+
 local function main()
     local app = rawget(_G, 'resolve') or bmd.scriptapp('Resolve')
     local manager = assert(app:GetProjectManager(), '无法连接 Resolve。')
@@ -71,6 +73,8 @@ local function main()
     local windowID = 'DaFenQiSubtitleSearch'
     for _, window in pairs(ui:FindWindows(windowID) or {}) do
         if window.Visible then
+            window:Hide()
+            window:Show()
             window:Raise()
             return
         end
@@ -140,7 +144,7 @@ local function main()
     local dispatcher = bmd.UIDispatcher(ui)
     local window = dispatcher:AddWindow({
         ID = windowID, WindowTitle = '字幕检索', Geometry = geometry,
-        MinimumSize = {510, 390}, StyleSheet = theme,
+        MinimumSize = {510, 390}, StyleSheet = theme, Events = {Show = true, FocusOut = true, Leave = true},
     }, ui:VGroup({Spacing = 10}, {
         ui:Label{Text = '字幕检索', StyleSheet = 'font-size: 22px; font-weight: bold;', Weight = 0},
         ui:HGroup({Weight = 0, Spacing = 8}, {
@@ -163,6 +167,8 @@ local function main()
         ui:HGroup({Weight = 0, Spacing = 8}, {
             ui:Button{ID = 'Close', Text = '关闭', Weight = 0},
             ui:HGap{0, 1},
+            ui:Button{ID = 'Previous', Text = '上一页', Visible = false, Weight = 0},
+            ui:Button{ID = 'Next', Text = '下一页', Visible = false, Weight = 0},
             ui:Button{ID = 'Go', Text = '转到所选字幕', Enabled = false, Weight = 0},
         }),
     }))
@@ -178,12 +184,19 @@ local function main()
     local projectID, timelines = nil, {}
     local timelineID, trackNames = nil, nil
     local rows, resultTrack, resultQuery = {}, nil, nil
+    local page, subtitleIndex = 1, nil
     local refreshing = false
 
     local function clear_results()
         rows, resultTrack, resultQuery = {}, nil, nil
+        page = 1
         tree:Clear()
+        items.Previous.Visible, items.Next.Visible = false, false
         items.Go.Enabled = false
+    end
+
+    local function invalidate_index()
+        subtitleIndex = nil
     end
 
     local function refresh_tracks(timeline)
@@ -203,6 +216,7 @@ local function main()
         local index = timelineID == id and items.Track.CurrentIndex or 0
         refreshing = true
         timelineID, trackNames = id, names
+        invalidate_index()
         clear_results()
         items.Track:Clear()
         for i, name in ipairs(names) do
@@ -271,7 +285,41 @@ local function main()
     local function selected_result()
         local selected = tree:SelectedItems() or {}
         local item = selected[1] or tree:CurrentItem()
-        if item then return rows[tree:IndexOfTopLevelItem(item) + 1] end
+        local index = item and tree:IndexOfTopLevelItem(item)
+        if index and index >= 0 then return rows[(page - 1) * pageSize + index + 1] end
+    end
+
+    local function read_subtitles(timeline, track)
+        if subtitleIndex and subtitleIndex.track == track then return subtitleIndex.clips end
+        local clips = {}
+        for index, clip in ipairs(timeline:GetItemListInTrack('subtitle', track) or {}) do
+            clips[index] = {clip = clip, text = clip:GetName() or ''}
+        end
+        subtitleIndex = {track = track, clips = clips}
+        return clips
+    end
+
+    local function show_page()
+        tree:Clear()
+        local resultItems = {}
+        local first = (page - 1) * pageSize + 1
+        for index = first, math.min(first + pageSize - 1, #rows) do
+            local row = rows[index]
+            local item = tree:NewItem()
+            item.Text[0], item.Text[1] = row.timecode, row.text
+            resultItems[#resultItems + 1] = item
+        end
+        tree:AddTopLevelItems(resultItems)
+        resultItems[1].Selected = true
+        items.Go.Enabled = true
+        local pages = math.ceil(#rows / pageSize)
+        items.Previous.Visible, items.Next.Visible = pages > 1, pages > 1
+        items.Previous.Enabled, items.Next.Enabled = page > 1, page < pages
+        if pages > 1 then
+            items.Status.Text = string.format('找到 %d 条字幕 · 第 %d / %d 页', #rows, page, pages)
+        else
+            items.Status.Text = string.format('找到 %d 条字幕。双击结果可跳转。', #rows)
+        end
     end
 
     local function search()
@@ -291,31 +339,25 @@ local function main()
         resultQuery = query
         -- Only these characters can start a match in the timecode prefix.
         local searchTimecode = query:match('^[%d:; ]') ~= nil
-        for _, clip in ipairs(timeline:GetItemListInTrack('subtitle', resultTrack) or {}) do
-            local text = clip:GetName() or ''
+        for _, subtitle in ipairs(read_subtitles(timeline, resultTrack)) do
+            local text = subtitle.text
             if searchTimecode or text:find(query, 1, true) then
-                local start = clip:GetStart()
-                local timecode = format(start)
-                if not searchTimecode or (timecode .. ' ' .. text):find(query, 1, true) then
-                    rows[#rows + 1] = {id = clip:GetUniqueId(), start = start, timecode = timecode, text = text}
+                local start = subtitle.start or subtitle.clip:GetStart()
+                if start then
+                    subtitle.start = start
+                    local timecode = format(start)
+                    if not searchTimecode or (timecode .. ' ' .. text):find(query, 1, true) then
+                        rows[#rows + 1] = {clip = subtitle.clip, start = start, timecode = timecode, text = text}
+                    end
                 end
             end
         end
         table.sort(rows, function(left, right) return left.start < right.start end)
-        local resultItems = {}
-        for index, row in ipairs(rows) do
-            local item = tree:NewItem()
-            item.Text[0], item.Text[1] = row.timecode, row.text
-            resultItems[index] = item
-        end
-        if #resultItems == 0 then
+        if #rows == 0 then
             items.Status.Text = '没有找到匹配的字幕。'
             return
         end
-        tree:AddTopLevelItems(resultItems)
-        resultItems[1].Selected = true
-        items.Go.Enabled = true
-        items.Status.Text = string.format('找到 %d 条字幕。双击结果可跳转。', #rows)
+        show_page()
     end
 
     local function go_to_result()
@@ -332,9 +374,10 @@ local function main()
         local row = selected_result()
         if not row then return end
         local format = frame_formatter(timeline)
-        if format and format(row.start) == row.timecode then
+        local ok, clipID = pcall(function() return row.clip:GetUniqueId() end)
+        if ok and clipID and format and format(row.start) == row.timecode then
             for _, clip in ipairs(timeline:GetItemListInTrack('subtitle', resultTrack) or {}) do
-                if clip:GetUniqueId() == row.id and clip:GetStart() == row.start and clip:GetName() == row.text then
+                if clip:GetStart() == row.start and clip:GetUniqueId() == clipID and clip:GetName() == row.text then
                     local current = project:GetCurrentTimeline()
                     if not current or current:GetUniqueId() ~= timelineID then
                         project:SetCurrentTimeline(timeline)
@@ -355,6 +398,7 @@ local function main()
                 end
             end
         end
+        invalidate_index()
         clear_results()
         items.Status.Text = '所选字幕已变化，请重新检索。'
     end
@@ -368,8 +412,26 @@ local function main()
     end
 
     window.On[windowID].Close = close
+    window.On[windowID].Show = function()
+        invalidate_index()
+        local _, timeline = refresh_source()
+        clear_results()
+        if timeline and #trackNames > 0 then
+            items.Status.Text = '正在读取字幕…'
+            read_subtitles(timeline, items.Track.CurrentIndex + 1)
+        end
+        show_search_hint()
+    end
+    window.On[windowID].FocusOut = invalidate_index
+    window.On[windowID].Leave = invalidate_index
     window.On.Close.Clicked = close
     window.On.Search.Clicked = search
+    window.On.Previous.Clicked = function()
+        if page > 1 then page = page - 1; show_page() end
+    end
+    window.On.Next.Clicked = function()
+        if page * pageSize < #rows then page = page + 1; show_page() end
+    end
     window.On.Query.ReturnPressed = search
     window.On.Query.TextChanged = function()
         if resultQuery ~= nil and resultQuery ~= (items.Query.Text or '') then
@@ -386,9 +448,13 @@ local function main()
         end
     end
     window.On.Track.CurrentIndexChanged = function()
-        if not refreshing and resultTrack ~= nil and resultTrack ~= items.Track.CurrentIndex + 1 then
-            clear_results()
-            items.Status.Text = '按回车或点击「检索」查看选中字幕轨。'
+        if not refreshing then
+            local track = items.Track.CurrentIndex + 1
+            if subtitleIndex and subtitleIndex.track ~= track then invalidate_index() end
+            if resultTrack ~= nil and resultTrack ~= track then
+                clear_results()
+                items.Status.Text = '按回车或点击「检索」查看选中字幕轨。'
+            end
         end
     end
     refresh_source()
