@@ -65,6 +65,7 @@ end
 
 local arrowPath
 local pageSize = 200
+local batchSize = 512
 
 local function main()
     local app = rawget(_G, 'resolve') or bmd.scriptapp('Resolve')
@@ -73,8 +74,6 @@ local function main()
     local windowID = 'DaFenQiSubtitleSearch'
     for _, window in pairs(ui:FindWindows(windowID) or {}) do
         if window.Visible then
-            window:Hide()
-            window:Show()
             window:Raise()
             return
         end
@@ -144,7 +143,9 @@ local function main()
     local dispatcher = bmd.UIDispatcher(ui)
     local window = dispatcher:AddWindow({
         ID = windowID, WindowTitle = '字幕检索', Geometry = geometry,
-        MinimumSize = {510, 390}, StyleSheet = theme, Events = {Show = true, FocusOut = true, Leave = true},
+        WindowFlags = {Tool = true, WindowTitleHint = true, WindowCloseButtonHint = true},
+        MinimumSize = {510, 390}, StyleSheet = theme,
+        Events = {Close = true, Show = true, FocusOut = true, Leave = true},
     }, ui:VGroup({Spacing = 10}, {
         ui:Label{Text = '字幕检索', StyleSheet = 'font-size: 22px; font-weight: bold;', Weight = 0},
         ui:HGroup({Weight = 0, Spacing = 8}, {
@@ -172,6 +173,9 @@ local function main()
             ui:Button{ID = 'Go', Text = '转到所选字幕', Enabled = false, Weight = 0},
         }),
     }))
+    window:SetAttribute('WA_QuitOnClose', false)
+    local workTimer = ui:Timer{ID = windowID .. 'Work', Interval = 12, SingleShot = true}
+    local hostTimer = ui:Timer{ID = windowID .. 'Host', Interval = 500}
     local items = window:GetItems()
     local tree = items.Results
     local header = tree:NewItem()
@@ -185,6 +189,8 @@ local function main()
     local timelineID, trackNames = nil, nil
     local rows, resultTrack, resultQuery = {}, nil, nil
     local page, subtitleIndex = 1, nil
+    local indexVersion = 0
+    local job, failureHint, closing = nil, nil, false
     local refreshing = false
 
     local function clear_results()
@@ -197,6 +203,7 @@ local function main()
 
     local function invalidate_index()
         subtitleIndex = nil
+        indexVersion = indexVersion + 1
     end
 
     local function refresh_tracks(timeline)
@@ -224,7 +231,7 @@ local function main()
         end
         if #names == 0 then items.Track:AddItem('没有字幕轨') end
         items.Track.CurrentIndex = index >= 0 and index < #names and index or 0
-        items.Track.Enabled = #names > 0
+        items.Track.Enabled = #names > 0 and not job
         refreshing = false
         return true
     end
@@ -262,7 +269,7 @@ local function main()
             end
             if #entries == 0 then items.Timeline:AddItem('没有时间线') end
             items.Timeline.CurrentIndex = selectedIndex or activeIndex or 0
-            items.Timeline.Enabled = #entries > 0
+            items.Timeline.Enabled = #entries > 0 and not job
             refreshing = false
         end
 
@@ -291,11 +298,21 @@ local function main()
 
     local function read_subtitles(timeline, track)
         if subtitleIndex and subtitleIndex.track == track then return subtitleIndex.clips end
+        local version = indexVersion
         local clips = {}
-        for index, clip in ipairs(timeline:GetItemListInTrack('subtitle', track) or {}) do
+        local source = timeline:GetItemListInTrack('subtitle', track) or {}
+        if #source > batchSize then coroutine.yield() end
+        local nextYield = os.clock() + 0.025
+        for index, clip in ipairs(source) do
             clips[index] = {clip = clip, text = clip:GetName() or ''}
+            if index % batchSize == 0 and os.clock() >= nextYield then
+                coroutine.yield()
+                nextYield = os.clock() + 0.025
+            end
         end
-        subtitleIndex = {track = track, clips = clips}
+        if version == indexVersion then
+            subtitleIndex = {track = track, clips = clips}
+        end
         return clips
     end
 
@@ -329,7 +346,6 @@ local function main()
 
     local function search_subtitles()
         local _, timeline = refresh_source()
-        clear_results()
         if not timeline or #trackNames == 0 then
             show_search_hint()
             return
@@ -344,7 +360,9 @@ local function main()
         resultQuery = query
         -- Only these characters can start a match in the timecode prefix.
         local searchTimecode = query:match('^[%d:; ]') ~= nil
-        for _, subtitle in ipairs(read_subtitles(timeline, resultTrack)) do
+        local subtitles = read_subtitles(timeline, resultTrack)
+        local nextYield = os.clock() + 0.025
+        for index, subtitle in ipairs(subtitles) do
             local text = subtitle.text
             if searchTimecode or text:find(query, 1, true) then
                 local start = subtitle.start or subtitle.clip:GetStart()
@@ -356,6 +374,10 @@ local function main()
                     end
                 end
             end
+            if index % batchSize == 0 and os.clock() >= nextYield then
+                coroutine.yield()
+                nextYield = os.clock() + 0.025
+            end
         end
         table.sort(rows, function(left, right) return left.start < right.start end)
         if #rows == 0 then
@@ -365,15 +387,43 @@ local function main()
         show_page()
     end
 
-    local function search()
-        show_busy('正在检索中…')
-        local ok, message = pcall(search_subtitles)
+    local function set_working(working)
+        items.Search.Enabled = not working
+        items.Query.Enabled = not working
+        items.Timeline.Enabled = not working and #timelines > 0
+        items.Track.Enabled = not working and #trackNames > 0
+    end
+
+    local function start_work(task, status, failure)
+        if job or closing then return end
+        failureHint = failure
+        job = coroutine.create(task)
+        set_working(true)
+        show_busy(status)
+        workTimer:Start()
+    end
+
+    local function step_work()
+        if not job or closing then return end
+        local ok, message = coroutine.resume(job)
+        if ok and coroutine.status(job) ~= 'dead' then
+            workTimer:Start()
+            return
+        end
+        job = nil
+        set_working(false)
         if not ok then
             invalidate_index()
             clear_results()
-            items.Status.Text = '检索失败，请重试。'
+            items.Status.Text = failureHint
             print('DaFenQi 字幕检索：' .. tostring(message))
         end
+    end
+
+    local function search()
+        if job or closing then return end
+        clear_results()
+        start_work(search_subtitles, '正在检索中…', '检索失败，请重试。')
     end
 
     local function go_to_result()
@@ -420,8 +470,15 @@ local function main()
     end
 
     local function close()
+        if closing then return end
+        closing = true
+        job = nil
+        workTimer:Stop()
+        hostTimer:Stop()
         local ok, message = pcall(function()
-            save_window_position(prefsDir, positionPath, window.Geometry)
+            local geometry = window.Geometry
+            window:Hide()
+            save_window_position(prefsDir, positionPath, geometry)
         end)
         if not ok then print('DaFenQi 未能保存窗口位置：' .. tostring(message)) end
         dispatcher:ExitLoop()
@@ -429,14 +486,19 @@ local function main()
 
     window.On[windowID].Close = close
     window.On[windowID].Show = function()
+        if job or closing then return end
         invalidate_index()
         local _, timeline = refresh_source()
         clear_results()
         if timeline and #trackNames > 0 then
-            show_busy('正在读取字幕…')
-            read_subtitles(timeline, items.Track.CurrentIndex + 1)
+            local track = items.Track.CurrentIndex + 1
+            start_work(function()
+                read_subtitles(timeline, track)
+                show_search_hint()
+            end, '正在读取字幕…', '读取字幕失败，请重试检索。')
+        else
+            show_search_hint()
         end
-        show_search_hint()
     end
     window.On[windowID].FocusOut = invalidate_index
     window.On[windowID].Leave = invalidate_index
@@ -458,13 +520,13 @@ local function main()
     window.On.Results.ItemDoubleClicked = go_to_result
     window.On.Go.Clicked = go_to_result
     window.On.Timeline.CurrentIndexChanged = function()
-        if not refreshing then
+        if not refreshing and not job then
             local _, _, sourceChanged = refresh_source()
             if sourceChanged then show_search_hint() end
         end
     end
     window.On.Track.CurrentIndexChanged = function()
-        if not refreshing then
+        if not refreshing and not job then
             local track = items.Track.CurrentIndex + 1
             if subtitleIndex and subtitleIndex.track ~= track then invalidate_index() end
             if resultTrack ~= nil and resultTrack ~= track then
@@ -474,9 +536,30 @@ local function main()
         end
     end
     refresh_source()
+    local ownerProjectID = projectID
+    dispatcher.On.Timeout = function(event)
+        if closing then return end
+        if event.who == workTimer.ID then
+            step_work()
+        elseif event.who == hostTimer.ID then
+            local ok, currentID = pcall(function()
+                if not app:GetProductName() then return false end
+                local project = manager:GetCurrentProject()
+                return project and project:GetUniqueId()
+            end)
+            if not ok or currentID == false or (ownerProjectID and currentID ~= ownerProjectID) then
+                close()
+            else
+                ownerProjectID = currentID
+            end
+        end
+    end
     show_search_hint()
     window:Show()
+    hostTimer:Start()
     dispatcher:RunLoop()
+    workTimer:Stop()
+    hostTimer:Stop()
     window:Hide()
 end
 
