@@ -322,7 +322,12 @@ local function main()
         end
     end
 
-    local function search()
+    local function show_busy(message)
+        items.Status.Text = message
+        items.Status:Repaint()
+    end
+
+    local function search_subtitles()
         local _, timeline = refresh_source()
         clear_results()
         if not timeline or #trackNames == 0 then
@@ -358,6 +363,17 @@ local function main()
             return
         end
         show_page()
+    end
+
+    local function search()
+        show_busy('正在检索中…')
+        local ok, message = pcall(search_subtitles)
+        if not ok then
+            invalidate_index()
+            clear_results()
+            items.Status.Text = '检索失败，请重试。'
+            print('DaFenQi 字幕检索：' .. tostring(message))
+        end
     end
 
     local function go_to_result()
@@ -417,7 +433,7 @@ local function main()
         local _, timeline = refresh_source()
         clear_results()
         if timeline and #trackNames > 0 then
-            items.Status.Text = '正在读取字幕…'
+            show_busy('正在读取字幕…')
             read_subtitles(timeline, items.Track.CurrentIndex + 1)
         end
         show_search_hint()
