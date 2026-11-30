@@ -297,6 +297,36 @@ if (...) == 'DaFenQiCore' then
     return {analyze = analyze, mark_audio_clips = mark_audio_clips, write_click_track = write_click_track}
 end
 
+local function load_window_position(path, geometry)
+    local file = path and io.open(path, 'r')
+    if not file then return geometry end
+    local saved = file:read(64) or ''
+    file:close()
+    local x, y = saved:match('^%s*([+-]?%d+)%s+([+-]?%d+)%s*$')
+    x, y = tonumber(x), tonumber(y)
+    if x and y and math.abs(x) <= 65536 and math.abs(y) <= 65536 then
+        geometry[1], geometry[2] = x, y
+    end
+    return geometry
+end
+
+local function save_window_position(directory, path, geometry)
+    if not path then return end
+    local x, y = tonumber(geometry and geometry[1]), tonumber(geometry and geometry[2])
+    if not (x and y and math.abs(x) <= 65536 and math.abs(y) <= 65536) then return end
+    os.execute('/bin/mkdir -p ' .. quote(directory))
+    local temp = path .. '.tmp'
+    local file = assert(io.open(temp, 'w'))
+    local written, writeError = file:write(string.format('%d %d\n', math.floor(x), math.floor(y)))
+    local closed, closeError = file:close()
+    local renamed, renameError
+    if written and closed then renamed, renameError = os.rename(temp, path) end
+    if not renamed then
+        os.remove(temp)
+        error(writeError or closeError or renameError)
+    end
+end
+
 local arrowPath
 local function main()
     local app = rawget(_G, 'resolve') or bmd.scriptapp('Resolve')
@@ -351,9 +381,13 @@ local function main()
         QPushButton:pressed { background: #2b55a7; }
         QPushButton:disabled { background: #303e57; border-color: #4b5c77; color: #8290a7; }
     ]]
+    local home = os.getenv('HOME')
+    local prefsDir = home and home .. '/Library/Application Support/DaFenQi'
+    local positionPath = prefsDir and prefsDir .. '/window-position-auto-beat.txt'
+    local geometry = load_window_position(positionPath, {184, 160, 650, 380})
     local dispatcher = bmd.UIDispatcher(ui)
     local window = dispatcher:AddWindow({ID = id, WindowTitle = '自动踩点', StyleSheet = stylesheet,
-        Geometry = {184, 160, 650, 380}, MinimumSize = {490, 320}}, ui:VGroup({Spacing = 10}, {
+        Geometry = geometry, MinimumSize = {490, 320}}, ui:VGroup({Spacing = 10}, {
         ui:Label{Text = '自动踩点', StyleSheet = 'font-size: 22px; font-weight: bold;', Weight = 0},
         ui:Label{Text = '检测音乐节拍，在音乐片段上打标记或导出节拍音频。', StyleSheet = 'color: #afbed5;',
             Weight = 0, WordWrap = true},
@@ -443,7 +477,13 @@ local function main()
         elseif message then items.Status.Text = message end
     end
 
-    local function close() dispatcher:ExitLoop() end
+    local function close()
+        local ok, message = pcall(function()
+            save_window_position(prefsDir, positionPath, window.Geometry)
+        end)
+        if not ok then print('DaFenQi 未能保存窗口位置：' .. tostring(message)) end
+        dispatcher:ExitLoop()
+    end
     window.On[id].Close = close
     window.On.Close.Clicked = close
     window.On.Choose.Clicked = choose

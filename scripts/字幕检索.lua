@@ -29,6 +29,40 @@ local function frame_formatter(timeline)
     end
 end
 
+local function quote(path)
+    return "'" .. path:gsub("'", "'\\''") .. "'"
+end
+
+local function load_window_position(path, geometry)
+    local file = path and io.open(path, 'r')
+    if not file then return geometry end
+    local saved = file:read(64) or ''
+    file:close()
+    local x, y = saved:match('^%s*([+-]?%d+)%s+([+-]?%d+)%s*$')
+    x, y = tonumber(x), tonumber(y)
+    if x and y and math.abs(x) <= 65536 and math.abs(y) <= 65536 then
+        geometry[1], geometry[2] = x, y
+    end
+    return geometry
+end
+
+local function save_window_position(directory, path, geometry)
+    if not path then return end
+    local x, y = tonumber(geometry and geometry[1]), tonumber(geometry and geometry[2])
+    if not (x and y and math.abs(x) <= 65536 and math.abs(y) <= 65536) then return end
+    os.execute('/bin/mkdir -p ' .. quote(directory))
+    local temp = path .. '.tmp'
+    local file = assert(io.open(temp, 'w'))
+    local written, writeError = file:write(string.format('%d %d\n', math.floor(x), math.floor(y)))
+    local closed, closeError = file:close()
+    local renamed, renameError
+    if written and closed then renamed, renameError = os.rename(temp, path) end
+    if not renamed then
+        os.remove(temp)
+        error(writeError or closeError or renameError)
+    end
+end
+
 local arrowPath
 local function main()
     local app = rawget(_G, 'resolve') or bmd.scriptapp('Resolve')
@@ -99,9 +133,13 @@ local function main()
         QPushButton:pressed { background: #2b55a7; }
         QPushButton:disabled { background: #303e57; border-color: #4b5c77; color: #8290a7; }
     ]]
+    local home = os.getenv('HOME')
+    local prefsDir = home and home .. '/Library/Application Support/DaFenQi'
+    local positionPath = prefsDir and prefsDir .. '/window-position-subtitle-search.txt'
+    local geometry = load_window_position(positionPath, {180, 160, 670, 500})
     local dispatcher = bmd.UIDispatcher(ui)
     local window = dispatcher:AddWindow({
-        ID = windowID, WindowTitle = '字幕检索', Geometry = {180, 160, 670, 500},
+        ID = windowID, WindowTitle = '字幕检索', Geometry = geometry,
         MinimumSize = {510, 390}, StyleSheet = theme,
     }, ui:VGroup({Spacing = 10}, {
         ui:Label{Text = '字幕检索', StyleSheet = 'font-size: 22px; font-weight: bold;', Weight = 0},
@@ -255,6 +293,10 @@ local function main()
     end
 
     local function close()
+        local ok, message = pcall(function()
+            save_window_position(prefsDir, positionPath, window.Geometry)
+        end)
+        if not ok then print('DaFenQi 未能保存窗口位置：' .. tostring(message)) end
         dispatcher:ExitLoop()
     end
 

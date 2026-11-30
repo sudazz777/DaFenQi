@@ -4,7 +4,7 @@ from base64 import b64decode
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from uuid import uuid4
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
@@ -696,6 +696,33 @@ def set_panel_status(widget, message, kind="ready"):
     widget.PlainText = message
 
 
+def window_geometry(path, default):
+    try:
+        with path.open(encoding="ascii") as saved:
+            x, y = map(int, saved.read(64).split())
+        if abs(x) <= 65536 and abs(y) <= 65536:
+            return [x, y, *default[2:]]
+    except (OSError, ValueError):
+        pass
+    return default
+
+
+def save_window_position(path, geometry):
+    x, y = int(geometry[1]), int(geometry[2])
+    if abs(x) > 65536 or abs(y) > 65536:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = None
+    try:
+        with NamedTemporaryFile(mode="w", encoding="ascii", dir=path.parent, delete=False) as saved:
+            temp = Path(saved.name)
+            saved.write(f"{x} {y}\n")
+        temp.replace(path)
+    finally:
+        if temp is not None:
+            temp.unlink(missing_ok=True)
+
+
 def show_panel(resolve_app, fusion_app, host):
     ui = fusion_app.UIManager
     existing = ui.FindWindow(WINDOW_ID)
@@ -706,10 +733,11 @@ def show_panel(resolve_app, fusion_app, host):
     manager = resolve_app.GetProjectManager()
     timeline_id = None
     track_names = None
+    position_path = Path.home() / "Library" / "Application Support" / "DaFenQi" / "window-position-srt-to-plain-text.txt"
     assets = TemporaryDirectory(prefix="dafenqi-ui-")
     window = dispatcher.AddWindow(
         {"ID": WINDOW_ID, "WindowTitle": "SRT 转普通文本",
-         "Geometry": [200, 180, 570, 350], "MinimumSize": [500, 320],
+         "Geometry": window_geometry(position_path, [200, 180, 570, 350]), "MinimumSize": [500, 320],
          "StyleSheet": panel_style(assets.name)},
         ui.VGroup({"Spacing": 10}, [
             ui.Label({"Text": "SRT 转普通文本", "StyleSheet": HEADING_STYLE, "Weight": 0}),
@@ -793,8 +821,16 @@ def show_panel(resolve_app, fusion_app, host):
             for button in buttons:
                 button.Enabled = True
 
-    window.On[WINDOW_ID].Close = lambda _: dispatcher.ExitLoop()
-    window.On["close"].Clicked = lambda _: dispatcher.ExitLoop()
+    def close(_):
+        try:
+            save_window_position(position_path, window.Geometry)
+        except (AttributeError, KeyError, OSError, OverflowError, TypeError, ValueError) as error:
+            print(f"DaFenQi 未能保存窗口位置：{error}")
+        finally:
+            dispatcher.ExitLoop()
+
+    window.On[WINDOW_ID].Close = close
+    window.On["close"].Clicked = close
     window.On["convert_selected"].Clicked = lambda _: create_titles(True)
     window.On["convert_track"].Clicked = lambda _: create_titles(False)
     window.Show()

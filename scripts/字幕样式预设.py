@@ -1131,6 +1131,33 @@ def set_panel_status(widget, message, kind="ready"):
     widget.PlainText = message
 
 
+def window_geometry(path, default):
+    try:
+        with path.open(encoding="ascii") as saved:
+            x, y = map(int, saved.read(64).split())
+        if abs(x) <= 65536 and abs(y) <= 65536:
+            return [x, y, *default[2:]]
+    except (OSError, ValueError):
+        pass
+    return default
+
+
+def save_window_position(path, geometry):
+    x, y = int(geometry[1]), int(geometry[2])
+    if abs(x) > 65536 or abs(y) > 65536:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = None
+    try:
+        with NamedTemporaryFile(mode="w", encoding="ascii", dir=path.parent, delete=False) as saved:
+            temp = Path(saved.name)
+            saved.write(f"{x} {y}\n")
+        temp.replace(path)
+    finally:
+        if temp is not None:
+            temp.unlink(missing_ok=True)
+
+
 def show_panel(resolve_app, fusion_app, host):
     ui = fusion_app.UIManager
     old_window = ui.FindWindow(WINDOW_ID)
@@ -1153,10 +1180,11 @@ def show_panel(resolve_app, fusion_app, host):
     rebuilding_list = False
     current_target = "subtitle"
 
+    position_path = Path.home() / "Library" / "Application Support" / "DaFenQi" / "window-position-subtitle-style-presets.txt"
     assets = TemporaryDirectory(prefix="dafenqi-ui-")
     window = dispatcher.AddWindow(
         {"ID": WINDOW_ID, "WindowTitle": "字幕样式预设",
-         "Geometry": [200, 180, 690, 650], "MinimumSize": [560, 570],
+         "Geometry": window_geometry(position_path, [200, 180, 690, 650]), "MinimumSize": [560, 570],
          "StyleSheet": panel_style(assets.name)},
         ui.VGroup({"Spacing": 8}, [
             ui.Label({"Text": "字幕样式预设", "StyleSheet": HEADING_STYLE, "Weight": 0}),
@@ -1566,10 +1594,18 @@ def show_panel(resolve_app, fusion_app, host):
         refresh_target()
 
     window.On["refresh_project"].Clicked = refresh_project
-    window.On[WINDOW_ID].Close = lambda _: dispatcher.ExitLoop()
+    def close(_):
+        try:
+            save_window_position(position_path, window.Geometry)
+        except (AttributeError, KeyError, OSError, OverflowError, TypeError, ValueError) as error:
+            print(f"DaFenQi 未能保存窗口位置：{error}")
+        finally:
+            dispatcher.ExitLoop()
+
+    window.On[WINDOW_ID].Close = close
     window.On["target_subtitle"].Clicked = lambda _: select_target("subtitle")
     window.On["target_text"].Clicked = lambda _: select_target("text")
-    window.On["close"].Clicked = lambda _: dispatcher.ExitLoop()
+    window.On["close"].Clicked = close
     window.On["timeline"].CurrentIndexChanged = refresh_tracks
     window.On["presets"].CurrentItemChanged = preset_changed
     window.On["presets"].ItemClicked = preset_changed
