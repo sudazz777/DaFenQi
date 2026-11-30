@@ -71,9 +71,9 @@ local function main()
     local app = rawget(_G, 'resolve') or bmd.scriptapp('Resolve')
     local manager = assert(app:GetProjectManager(), '无法连接 Resolve。')
     local ui = app:Fusion().UIManager
-    local windowID = 'DaFenQiSubtitleSearch'
+    local windowID = 'DaFenQiSubtitleSearchV2'
     for _, window in pairs(ui:FindWindows(windowID) or {}) do
-        if window.Visible then
+        if window.Visible and window.Enabled then
             window:Raise()
             return
         end
@@ -174,8 +174,9 @@ local function main()
         }),
     }))
     window:SetAttribute('WA_QuitOnClose', false)
-    local workTimer = ui:Timer{ID = windowID .. 'Work', Interval = 12, SingleShot = true}
-    local hostTimer = ui:Timer{ID = windowID .. 'Host', Interval = 500}
+    local timerID = windowID .. arrowPath:match('[^/]+$'):gsub('[^%w]', '')
+    local workTimer = ui:Timer{ID = timerID .. 'Work', Interval = 12, SingleShot = true}
+    local hostTimer = ui:Timer{ID = timerID .. 'Host', Interval = 500}
     local items = window:GetItems()
     local tree = items.Results
     local header = tree:NewItem()
@@ -469,18 +470,16 @@ local function main()
         items.Status.Text = '所选字幕已变化，请重新检索。'
     end
 
+    local closingGeometry
     local function close()
         if closing then return end
         closing = true
         job = nil
-        workTimer:Stop()
-        hostTimer:Stop()
-        local ok, message = pcall(function()
-            local geometry = window.Geometry
-            window:Hide()
-            save_window_position(prefsDir, positionPath, geometry)
+        local ok, geometry = pcall(function()
+            window.Enabled = false
+            return window.Geometry
         end)
-        if not ok then print('DaFenQi 未能保存窗口位置：' .. tostring(message)) end
+        if ok then closingGeometry = geometry end
         dispatcher:ExitLoop()
     end
 
@@ -557,10 +556,18 @@ local function main()
     show_search_hint()
     window:Show()
     hostTimer:Start()
-    dispatcher:RunLoop()
+    local ok, message = pcall(function() dispatcher:RunLoop() end)
+    closing = true
+    job = nil
     workTimer:Stop()
     hostTimer:Stop()
+    dispatcher.On.Timeout = nil
     window:Hide()
+    if closingGeometry then
+        local saved, errorMessage = pcall(save_window_position, prefsDir, positionPath, closingGeometry)
+        if not saved then print('DaFenQi 未能保存窗口位置：' .. tostring(errorMessage)) end
+    end
+    if not ok then error(message, 0) end
 end
 
 local ok, message = pcall(main)
