@@ -143,9 +143,10 @@ local function main()
         MinimumSize = {510, 390}, StyleSheet = theme,
     }, ui:VGroup({Spacing = 10}, {
         ui:Label{Text = '字幕检索', StyleSheet = 'font-size: 22px; font-weight: bold;', Weight = 0},
-        ui:Label{ID = 'Timeline', TextFormat = 'PlainText', StyleSheet = 'color: #afbed5;', Weight = 0},
         ui:HGroup({Weight = 0, Spacing = 8}, {
-            ui:Label{Text = '字幕轨', MinimumSize = {62, 0}, Weight = 0},
+            ui:Label{Text = '时间线', MinimumSize = {62, 0}, Weight = 0},
+            ui:ComboBox{ID = 'Timeline', Weight = 1},
+            ui:Label{Text = '字幕轨', Weight = 0},
             ui:ComboBox{ID = 'Track', Weight = 1},
         }),
         ui:HGroup({Weight = 0, Spacing = 8}, {
@@ -174,14 +175,10 @@ local function main()
     tree.ColumnWidth[0] = 140
     tree.ColumnWidth[1] = 320
 
-    local timelineID, trackCount = nil, -1
+    local projectID, timelines = nil, {}
+    local timelineID, trackNames = nil, nil
     local rows, resultTrack, resultQuery = {}, nil, nil
     local refreshing = false
-
-    local function current_timeline()
-        local project = manager:GetCurrentProject()
-        return project and project:GetCurrentTimeline()
-    end
 
     local function clear_results()
         rows, resultTrack, resultQuery = {}, nil, nil
@@ -189,22 +186,85 @@ local function main()
         items.Go.Enabled = false
     end
 
-    local function refresh_source(timeline)
+    local function refresh_tracks(timeline)
         local id = timeline and timeline:GetUniqueId()
-        local count = timeline and timeline:GetTrackCount('subtitle') or 0
-        items.Timeline.Text = timeline and ('当前时间线 · ' .. timeline:GetName()) or '请打开一条时间线'
-        if timelineID ~= id or trackCount ~= count then
-            refreshing = true
-            timelineID, trackCount = id, count
-            clear_results()
-            items.Track:Clear()
-            for index = 1, count do
-                local name = timeline:GetTrackName('subtitle', index) or ''
-                items.Track:AddItem(string.format('ST%d · %s', index, name))
+        local names = {}
+        for index = 1, timeline and timeline:GetTrackCount('subtitle') or 0 do
+            names[index] = timeline:GetTrackName('subtitle', index) or ''
+        end
+        if timelineID == id and trackNames and #trackNames == #names then
+            local same = true
+            for index, name in ipairs(names) do
+                if trackNames[index] ~= name then same = false; break end
             end
-            if count == 0 then items.Track:AddItem('没有字幕轨') end
-            items.Track.Enabled = count > 0
+            if same then return false end
+        end
+
+        local index = timelineID == id and items.Track.CurrentIndex or 0
+        refreshing = true
+        timelineID, trackNames = id, names
+        clear_results()
+        items.Track:Clear()
+        for i, name in ipairs(names) do
+            items.Track:AddItem(name ~= '' and string.format('ST%d · %s', i, name) or 'ST' .. i)
+        end
+        if #names == 0 then items.Track:AddItem('没有字幕轨') end
+        items.Track.CurrentIndex = index >= 0 and index < #names and index or 0
+        items.Track.Enabled = #names > 0
+        refreshing = false
+        return true
+    end
+
+    local function refresh_source()
+        local project = manager:GetCurrentProject()
+        local id = project and project:GetUniqueId()
+        local selected = projectID == id and timelines[items.Timeline.CurrentIndex + 1]
+        local entries = {}
+        for index = 1, project and project:GetTimelineCount() or 0 do
+            local timeline = project:GetTimelineByIndex(index)
+            if timeline then
+                entries[#entries + 1] = {id = timeline:GetUniqueId(), name = timeline:GetName(), timeline = timeline}
+            end
+        end
+        local changed = projectID ~= id or #timelines ~= #entries or not trackNames
+        for index, entry in ipairs(entries) do
+            local previous = timelines[index]
+            if not previous or previous.id ~= entry.id or previous.name ~= entry.name then
+                changed = true
+                break
+            end
+        end
+        projectID, timelines = id, entries
+        if changed then
+            local active = project and project:GetCurrentTimeline()
+            local activeID = active and active:GetUniqueId()
+            local selectedIndex, activeIndex
+            refreshing = true
+            items.Timeline:Clear()
+            for index, entry in ipairs(entries) do
+                items.Timeline:AddItem(entry.name)
+                if selected and entry.id == selected.id then selectedIndex = index - 1 end
+                if entry.id == activeID then activeIndex = index - 1 end
+            end
+            if #entries == 0 then items.Timeline:AddItem('没有时间线') end
+            items.Timeline.CurrentIndex = selectedIndex or activeIndex or 0
+            items.Timeline.Enabled = #entries > 0
             refreshing = false
+        end
+
+        local entry = timelines[items.Timeline.CurrentIndex + 1]
+        local timeline = entry and entry.timeline
+        local sourceChanged = refresh_tracks(timeline)
+        return project, timeline, sourceChanged
+    end
+
+    local function show_search_hint()
+        if not timelineID then
+            items.Status.Text = '请先在项目中打开或创建时间线。'
+        elseif #trackNames == 0 then
+            items.Status.Text = '所选时间线没有可检索的字幕轨。'
+        else
+            items.Status.Text = '输入关键词后检索。留空可列出所选字幕轨。'
         end
     end
 
@@ -215,16 +275,15 @@ local function main()
     end
 
     local function search()
-        local timeline = current_timeline()
-        refresh_source(timeline)
+        local _, timeline = refresh_source()
         clear_results()
-        if trackCount == 0 or not timeline then
-            items.Status.Text = '当前时间线没有可检索的字幕轨。'
+        if not timeline or #trackNames == 0 then
+            show_search_hint()
             return
         end
         local format = frame_formatter(timeline)
         if not format then
-            items.Status.Text = '无法读取当前时间线的帧率或起始时间码。'
+            items.Status.Text = '无法读取所选时间线的帧率或起始时间码。'
             return
         end
         resultTrack = items.Track.CurrentIndex + 1
@@ -260,11 +319,9 @@ local function main()
     end
 
     local function go_to_result()
-        local timeline = current_timeline()
-        local row = selected_result()
-        if not timeline or timeline:GetUniqueId() ~= timelineID then
-            refresh_source(timeline)
-            items.Status.Text = '当前时间线已切换，请重新检索。'
+        local project, timeline, sourceChanged = refresh_source()
+        if not timeline or sourceChanged then
+            show_search_hint()
             return
         end
         if resultQuery ~= (items.Query.Text or '') or resultTrack ~= items.Track.CurrentIndex + 1 then
@@ -272,14 +329,24 @@ local function main()
             items.Status.Text = '检索条件已变化，请重新检索。'
             return
         end
+        local row = selected_result()
         if not row then return end
         local format = frame_formatter(timeline)
         if format and format(row.start) == row.timecode then
             for _, clip in ipairs(timeline:GetItemListInTrack('subtitle', resultTrack) or {}) do
                 if clip:GetUniqueId() == row.id and clip:GetStart() == row.start and clip:GetName() == row.text then
+                    local current = project:GetCurrentTimeline()
+                    if not current or current:GetUniqueId() ~= timelineID then
+                        project:SetCurrentTimeline(timeline)
+                        current = project:GetCurrentTimeline()
+                        if not current or current:GetUniqueId() ~= timelineID then
+                            items.Status.Text = 'Resolve 未能打开所选时间线。'
+                            return
+                        end
+                    end
                     timeline:SetCurrentTimecode(row.timecode)
-                    local current = timeline:GetCurrentTimecode() or ''
-                    if current:gsub(';', ':') == row.timecode:gsub(';', ':') then
+                    local timecode = timeline:GetCurrentTimecode() or ''
+                    if timecode:gsub(';', ':') == row.timecode:gsub(';', ':') then
                         items.Status.Text = '已跳转到 ' .. row.timecode
                     else
                         items.Status.Text = 'Resolve 未能跳转到 ' .. row.timecode
@@ -312,15 +379,20 @@ local function main()
     end
     window.On.Results.ItemDoubleClicked = go_to_result
     window.On.Go.Clicked = go_to_result
+    window.On.Timeline.CurrentIndexChanged = function()
+        if not refreshing then
+            local _, _, sourceChanged = refresh_source()
+            if sourceChanged then show_search_hint() end
+        end
+    end
     window.On.Track.CurrentIndexChanged = function()
-        if not refreshing and (resultTrack == nil or resultTrack ~= items.Track.CurrentIndex + 1) then
+        if not refreshing and resultTrack ~= nil and resultTrack ~= items.Track.CurrentIndex + 1 then
             clear_results()
             items.Status.Text = '按回车或点击「检索」查看选中字幕轨。'
         end
     end
-    refresh_source(current_timeline())
-    items.Status.Text = trackCount > 0 and '输入关键词后检索。留空可列出整条字幕轨。'
-        or '打开含字幕轨的时间线后点击「检索」。'
+    refresh_source()
+    show_search_hint()
     window:Show()
     dispatcher:RunLoop()
     window:Hide()
