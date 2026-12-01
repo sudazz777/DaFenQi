@@ -1,4 +1,4 @@
-"""Keep the assistant above Resolve while either editor window is active."""
+"""Integrate the assistant window with the macOS desktop."""
 
 from __future__ import annotations
 
@@ -11,28 +11,46 @@ from PySide6.QtCore import QTimer
 from PySide6.QtGui import QGuiApplication
 
 RESOLVE_BUNDLES = {"com.blackmagic-design.DaVinciResolve", "com.blackmagic-design.DaVinciResolveStudio"}
+ACCESSORY_ACTIVATION_POLICY = 1
+
+
+def _objc_messages():
+    objc = ffi.CDLL("/usr/lib/libobjc.A.dylib")
+    selector = objc.sel_registerName
+    selector.argtypes, selector.restype = (ffi.c_char_p,), ffi.c_void_p
+    get_class = objc.objc_getClass
+    get_class.argtypes, get_class.restype = (ffi.c_char_p,), ffi.c_void_p
+
+    def message(result, *args):
+        signature = ffi.CFUNCTYPE(result, ffi.c_void_p, ffi.c_void_p, *args)
+        return signature(("objc_msgSend", objc))
+
+    return get_class, selector, message
+
+
+def hide_dock_icon():
+    if sys.platform != "darwin" or QGuiApplication.platformName() != "cocoa":
+        return
+    get_class, selector, message = _objc_messages()
+    get = message(ffi.c_void_p)
+    application = get(get_class(b"NSApplication"), selector(b"sharedApplication"))
+    set_policy = message(ffi.c_bool, ffi.c_long)
+    if not set_policy(application, selector(b"setActivationPolicy:"), ACCESSORY_ACTIVATION_POLICY):
+        logging.getLogger("autobeat").warning("Unable to use the macOS accessory activation policy")
 
 
 def follow_resolve_window(window):
     if sys.platform != "darwin" or QGuiApplication.platformName() != "cocoa":
         return
     try:
-        objc = ffi.CDLL("/usr/lib/libobjc.A.dylib")
         appkit = ffi.CDLL("/System/Library/Frameworks/AppKit.framework/AppKit")
         graphics = ffi.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
-        selector = objc.sel_registerName
-        selector.argtypes, selector.restype = (ffi.c_char_p,), ffi.c_void_p
-        objc.objc_getClass.argtypes, objc.objc_getClass.restype = (ffi.c_char_p,), ffi.c_void_p
-
-        def message(result, *args):
-            signature = ffi.CFUNCTYPE(result, ffi.c_void_p, ffi.c_void_p, *args)
-            return signature(("objc_msgSend", objc))
-
+        get_class, selector, message = _objc_messages()
         get = message(ffi.c_void_p)
         pid = message(ffi.c_int)
         text = message(ffi.c_char_p)
         set_level = message(None, ffi.c_long)
-        workspace = get(objc.objc_getClass(b"NSWorkspace"), selector(b"sharedWorkspace"))
+        workspace = get(get_class(b"NSWorkspace"), selector(b"sharedWorkspace"))
         frontmost = selector(b"frontmostApplication")
         process_id = selector(b"processIdentifier")
         bundle_id = selector(b"bundleIdentifier")

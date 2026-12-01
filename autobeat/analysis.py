@@ -62,7 +62,7 @@ def verify_source(spec: dict):
     raw = Path(spec["path"])
     stat = raw.stat()
     if (stat.st_ino, stat.st_size, stat.st_mtime_ns) != (spec["inode"], spec["size"], spec["mtime_ns"]):
-        raise RuntimeError("音乐源文件已经变化，请刷新片段后重新分析。")
+        raise RuntimeError("音乐源文件已经变化，请点击「识别时间线」重新检测。")
     return raw
 
 
@@ -272,7 +272,7 @@ def build_nodes(beats, downbeats, transients, kicks, samples, sr, duration):
 def analyze(audio: Path, folder: Path, mode: str):
     result_path = folder / f"{mode}.json"
     if result_path.is_file():
-        return json.loads(result_path.read_text())
+        return json.loads(result_path.read_text(encoding="utf-8"))
     import numpy as np
     import soundfile as sf
     import torch
@@ -335,11 +335,11 @@ def main():
     signal.signal(signal.SIGTERM, cancel)
     sys.addaudithook(offline)
     try:
-        result = run(json.loads(args.spec.read_text()), args.mode)
+        result = run(json.loads(args.spec.read_text(encoding="utf-8")), args.mode)
     except Exception as exc:
-        print(json.dumps({"error": str(exc)}, ensure_ascii=False), flush=True)
+        print(json.dumps({"error": str(exc)}), flush=True)
         return 1
-    print(json.dumps(result, ensure_ascii=False, allow_nan=False), flush=True)
+    print(json.dumps(result, allow_nan=False), flush=True)
     return 0
 
 

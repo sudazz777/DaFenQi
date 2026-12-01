@@ -16,7 +16,7 @@ from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 
 from .analysis import DRUM_CHECKPOINT, ROOT
-from .macos import follow_resolve_window
+from .macos import follow_resolve_window, hide_dock_icon
 from .resolve import (
     COLOR_NAMES, DEFAULT_COLORS, KIND_LABELS, ResolveError, connect, detection_clip, edit_markers, nodes_by_frame,
 )
@@ -132,8 +132,9 @@ class Window(W.QMainWindow):
         heading = W.QLabel(APP_NAME, objectName="title")
         header.addWidget(heading)
         header.addStretch()
-        self.refresh = self.button("刷新当前时间线", self.refresh_context)
-        header.addWidget(self.refresh)
+        self.identify = self.button("识别时间线", self.detect_now)
+        self.identify.setToolTip("识别达芬奇时间线选中的音乐，并直接检测节拍。")
+        header.addWidget(self.identify)
         layout.addLayout(header)
         self.context = W.QLabel("正在读取达芬奇工程…", objectName="context")
         self.context.setTextFormat(C.Qt.TextFormat.PlainText)
@@ -303,7 +304,7 @@ class Window(W.QMainWindow):
         self.player.playbackStateChanged.connect(self.update_controls)
         self.player.mediaStatusChanged.connect(self.update_controls)
         self.update_controls()
-        C.QTimer.singleShot(0, self.refresh_context)
+        C.QTimer.singleShot(0, self.load_context)
 
     @staticmethod
     def levels(options, saved):
@@ -336,7 +337,7 @@ class Window(W.QMainWindow):
             QMediaPlayer.MediaStatus.BufferingMedia, QMediaPlayer.MediaStatus.EndOfMedia,
         )
         playing = self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState
-        self.refresh.setEnabled(idle)
+        self.identify.setEnabled(idle)
         self.drag.setMovable(idle)
         self.mode.setEnabled(idle)
         self.detect.setEnabled(idle)
@@ -380,7 +381,7 @@ class Window(W.QMainWindow):
         self.message(error)
         self.update_controls()
 
-    def refresh_context(self):
+    def load_context(self):
         def ready(result):
             self.use_timeline_target(result)
             if self.ref is None:
@@ -426,7 +427,7 @@ class Window(W.QMainWindow):
         ref = self.ref
         jobs = ROOT / "cache" / "jobs"
         jobs.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(mode="w", dir=jobs, suffix=".json", delete=False) as file:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=jobs, suffix=".json", delete=False) as file:
             self.job_spec = Path(file.name)
             json.dump(dict(path=ref.path, inode=ref.inode, size=ref.size, mtime_ns=ref.mtime_ns,
                            start=ref.source_start, duration=ref.duration, stream=ref.stream), file, ensure_ascii=False)
@@ -693,7 +694,7 @@ class Window(W.QMainWindow):
         def write_selected(app):
             _, selected, _ = detection_clip(app)
             if selected != reference:
-                raise ResolveError("时间线选中的音乐已改变，请刷新或重新检测后再操作标记。")
+                raise ResolveError("时间线选中的音乐已改变，请点击「识别时间线」后再操作标记。")
             return edit_markers(app, reference, operation, nodes, palette, undo)
 
         self.run_resolve(write_selected, completed, "正在写入并回读达芬奇片段标记…")
@@ -727,7 +728,11 @@ def main():
     ROOT.mkdir(parents=True, exist_ok=True)
     logging.basicConfig(filename=ROOT / "autobeat.log", level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s")
+    if sys.platform == "darwin":
+        # Keep the auxiliary window without a separate Dock entry.
+        C.QCoreApplication.setAttribute(C.Qt.ApplicationAttribute.AA_PluginApplication)
     app = W.QApplication(sys.argv)
+    hide_dock_icon()
     app.setApplicationName(APP_NAME)
     app.setApplicationDisplayName(APP_NAME)
     icon = G.QIcon(str(Path(__file__).with_name("icon.png")))

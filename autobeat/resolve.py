@@ -39,7 +39,7 @@ def connect():
     except (ImportError, OSError) as exc:
         raise ResolveError(f"无法加载达芬奇 Python 脚本接口。{exc}") from exc
     if not app:
-        raise ResolveError("未连接到达芬奇。请打开 Studio，在「偏好设置 → 系统 → 常规」将外部脚本访问设为 Local，然后刷新。")
+        raise ResolveError("未连接到达芬奇。请打开 Studio，在「偏好设置 → 系统 → 常规」将外部脚本访问设为 Local，再点击「识别时间线」。")
     if not app.IsStudio() or str(app.GetVersionString()).split(".")[0] != "21":
         raise ResolveError("此版本适用于 DaVinci Resolve Studio 21。")
     return app
@@ -113,10 +113,10 @@ def current(app):
 def resolve_clip(app, expected: TimelineRef, track: int, clip_id: str):
     timeline, actual = current(app)
     if (actual.project_id, actual.timeline_id) != (expected.project_id, expected.timeline_id):
-        raise ResolveError("当前工程或时间线已改变，请刷新后重新选择片段。")
+        raise ResolveError("当前工程或时间线已改变，请重新选中音乐并点击「识别时间线」。")
     items = [item for item in _items(timeline.GetItemListInTrack("audio", track)) if item.GetUniqueId() == clip_id]
     if len(items) != 1:
-        raise ResolveError("音乐片段已移动、删除或更换轨道，请刷新。")
+        raise ResolveError("音乐片段已移动、删除或更换轨道，请重新选中音乐并点击「识别时间线」。")
     item = items[0]
     media = item.GetMediaPoolItem()
     path = media and media.GetClipProperty("File Path")
@@ -156,7 +156,7 @@ def detection_clip(app, *, allow_empty=False):
     if not selected:
         if allow_empty:
             return ref, None, ""
-        raise ResolveError("请在达芬奇时间线中选中一段音乐，再点击「检测节拍」。")
+        raise ResolveError("请在达芬奇时间线中选中一段音乐。")
     track, clip_id = selected[0]
     _, target = resolve_clip(app, ref, track, clip_id)
     return ref, target, timeline.GetTrackName("audio", track) or ""
@@ -259,7 +259,7 @@ def _apply(item, before, after):
 def edit_markers(app, reference: ClipRef, operation: str, nodes=(), colors=None, undo: Transaction | None = None):
     item, actual = resolve_clip(app, reference.timeline, reference.track, reference.clip_id)
     if actual != reference:
-        raise ResolveError("片段的媒体、位置或时间映射已改变，请刷新并重新检测。")
+        raise ResolveError("片段的媒体、位置或时间映射已改变，请点击「识别时间线」重新检测。")
     if operation == "undo":
         if undo is None or undo.reference != reference:
             raise ResolveError("当前片段没有可撤销的本次操作。")
