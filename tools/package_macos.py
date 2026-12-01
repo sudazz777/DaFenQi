@@ -4,10 +4,10 @@ import argparse
 import stat
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+from plugin_packages import ROOT, script_source
 
 
 def build(destination: Path) -> None:
-    root = Path(__file__).resolve().parents[1]
     files = (
         "README.md",
         "安装说明.txt",
@@ -23,7 +23,8 @@ def build(destination: Path) -> None:
             mode = 0o755 if relative.endswith(".command") else 0o644
             entry.external_attr = (stat.S_IFREG | mode) << 16
             entry.compress_type = ZIP_DEFLATED
-            archive.writestr(entry, (root / relative).read_bytes())
+            payload = script_source(Path(relative).name) if relative.startswith("scripts/") else (ROOT / relative).read_bytes()
+            archive.writestr(entry, payload)
     print(destination.resolve())
 
 

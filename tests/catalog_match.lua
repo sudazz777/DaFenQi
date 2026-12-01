@@ -1,4 +1,4 @@
-local M=assert(loadfile('scripts/优化媒体检测.lua'))('DaFenQiCore')
+local M=assert(loadfile('plugins/optimized-media/优化媒体检测.lua'))('DaFenQiCore')
 local root=assert(os.getenv('DAFENQI_TEST_ROOT'))
 local active={}
 function active:GetUniqueId() return 'active-id' end

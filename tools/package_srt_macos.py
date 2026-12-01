@@ -4,8 +4,8 @@ import argparse
 from pathlib import Path
 from stat import S_IFREG
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+from plugin_packages import ROOT, script_source
 
-ROOT = Path(__file__).resolve().parents[1]
 PLUGINS = {
     "srt-to-plain-text": "SRT 转普通文本",
     "srt-subtitle-style-presets": "字幕样式预设",
@@ -41,7 +41,7 @@ def build(output_dir):
     template = (ROOT / "tools/srt-macos.command.in").read_text(encoding="utf-8")
     for plugin_id, name in PLUGINS.items():
         script_name = f"{name}.py"
-        source = (ROOT / "scripts" / script_name).read_bytes()
+        source = script_source(script_name)
         base = f"{plugin_id}/"
         with ZipFile(output_dir / f"{plugin_id}.zip", "w") as archive:
             add_file(archive, base + script_name, source)

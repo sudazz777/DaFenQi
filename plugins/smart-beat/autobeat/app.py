@@ -12,10 +12,13 @@ from pathlib import Path
 
 import numpy as np
 import pyqtgraph as pg
+from dafenqi_shared.qt_theme import QT_STYLE
+from dafenqi_shared.resources import initialize_log, model_root
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 
 from .analysis import DRUM_CHECKPOINT, ROOT
+from .catalog import CATEGORIES
 from .macos import follow_resolve_window, hide_dock_icon
 from .resolve import (
     COLOR_NAMES, DEFAULT_COLORS, KIND_LABELS, ResolveError, connect, detection_clip, edit_markers, nodes_by_frame,
@@ -35,39 +38,9 @@ SENSITIVITY_LEVELS = (("很低", 15), ("低", 35), ("标准", 55), ("高", 75), 
 DENSITY_LEVELS = (("很疏", 15), ("较疏", 40), ("适中", 68), ("较密", 83), ("很密", 100))
 OFFSET_LEVELS = (("提前 2 帧", -2), ("提前 1 帧", -1), ("原位", 0), ("延后 1 帧", 1), ("延后 2 帧", 2))
 LANES = {"downbeat": 0.88, "kick": 0.78, "beat": 0.68, "transient": 0.58, "turn": 0.98}
+WAVE_SCROLL_STEPS = 1_000_000
 
-STYLE = """
-QWidget {background:#1b1e24;color:#e6e9ef;font-size:13px;}
-QWidget#header {background:#232731;border-bottom:1px solid #363c47;}
-QLabel#title {font-size:23px;font-weight:700;}
-QLabel#context, QLabel#muted {color:#abb4c5;}
-QLabel#status {background:#242c39;border:1px solid #3b4659;border-radius:6px;padding:8px;}
-QLabel#stat {color:#a5d4ef;font-size:14px;font-weight:600;}
-QFrame#sidebar {background:#232731;border:1px solid #363c47;border-radius:7px;}
-QFrame#sidebar QLabel, QFrame#sidebar QCheckBox {background:transparent;}
-QFrame#sidebar QCheckBox {spacing:8px;}
-QFrame#sidebar QCheckBox::indicator {width:15px;height:15px;border:1px solid #8394ad;border-radius:3px;background:#1b2029;}
-QFrame#sidebar QCheckBox::indicator:hover {border-color:#afcae5;}
-QFrame#sidebar QCheckBox::indicator:checked {border-color:#78bbe9;background:#347fae;image:url("@CHECKMARK@");}
-QPushButton, QComboBox, QSpinBox {background:#303746;border:1px solid #475064;border-radius:5px;padding:5px 8px;min-height:19px;}
-QPushButton:hover, QComboBox:hover {border-color:#78a4c9;}
-QPushButton:pressed {background:#242f3e;}
-QPushButton#primary {background:#2875a7;border-color:#4e98c4;color:white;font-weight:600;}
-QPushButton#primary:hover {background:#3286bd;}
-QPushButton#identifyTimeline {background:#644e91;border-color:#9077bf;color:white;font-weight:600;}
-QPushButton#identifyTimeline:hover {background:#745ca3;}
-QPushButton#updateMarkers {background:#28694b;border-color:#53936f;color:white;font-weight:600;}
-QPushButton#updateMarkers:hover {background:#327b58;}
-QPushButton:disabled, QPushButton#primary:disabled, QPushButton#identifyTimeline:disabled,
-QPushButton#updateMarkers:disabled, QComboBox:disabled, QSpinBox:disabled {
-    color:#747e8e;background:#262b35;border-color:#353c4a;
-}
-QComboBox QAbstractItemView {background:#292f3a;selection-background-color:#3b6281;color:#edf1f7;}
-QSlider::groove:horizontal {height:4px;background:#393f4d;border-radius:2px;}
-QSlider::sub-page:horizontal {background:#649abd;border-radius:2px;}
-QSlider::handle:horizontal {width:13px;margin:-5px 0;border-radius:6px;background:#add5eb;}
-QToolTip {color:#f1f5fa;background:#303849;border:1px solid #5c6e87;}
-""".replace("@CHECKMARK@", Path(__file__).with_name("checkmark.png").as_posix())
+STYLE = QT_STYLE.replace("@CHECKMARK@", Path(__file__).with_name("checkmark.png").as_posix())
 
 log = logging.getLogger("autobeat")
 
@@ -158,15 +131,17 @@ class Window(W.QMainWindow):
 
         self.identify = self.button("识别时间线", self.detect_now)
         self.identify.setObjectName("identifyTimeline")
-        self.identify.setToolTip("识别达芬奇时间线选中的音乐，并直接检测节拍。")
+        self.identify.setToolTip("识别达芬奇时间线选中的音乐，检测节拍和中文标签。")
         control_layout.addWidget(self.identify)
+        self.cancel = self.button("取消检测", self.cancel_process)
+        control_layout.addWidget(self.cancel)
 
         form = W.QFormLayout()
         form.setVerticalSpacing(8)
         self.mode = W.QComboBox()
         for key, title in MODE_NAMES.items():
             self.mode.addItem(title, key)
-        model_ready = (ROOT / "models" / "demucs" / DRUM_CHECKPOINT).is_file() and importlib.util.find_spec("demucs")
+        model_ready = (model_root(ROOT) / "demucs" / DRUM_CHECKPOINT).is_file() and importlib.util.find_spec("demucs")
         if not model_ready:
             self.mode.model().item(2).setEnabled(False)
             self.mode.model().item(2).setToolTip("运行安装程序并选择安装 Demucs 后启用。")
@@ -183,11 +158,6 @@ class Window(W.QMainWindow):
         control_layout.addLayout(form)
         for setting in (self.sensitivity, self.density, self.offset):
             setting.currentIndexChanged.connect(self.redraw_nodes)
-        self.detect = self.button("检测节拍", self.detect_now, primary=True)
-        self.cancel = self.button("取消检测", self.cancel_process)
-        control_layout.addWidget(self.detect)
-        control_layout.addWidget(self.cancel)
-
         control_layout.addWidget(W.QLabel("节拍类型与标记颜色"))
         self.filters = {}
         self.colors = {}
@@ -223,14 +193,34 @@ class Window(W.QMainWindow):
             graph_bar.addWidget(widget)
         preview.addLayout(graph_bar)
         music_bar = W.QHBoxLayout()
-        self.music_description = W.QLabel(objectName="context")
-        self.music_description.setTextFormat(C.Qt.TextFormat.PlainText)
-        self.music_description.setWordWrap(True)
-        self.music_description.setSizePolicy(W.QSizePolicy.Policy.Ignored, W.QSizePolicy.Policy.Preferred)
-        self.music_description.setToolTip("风格标签来自音乐文件。关键词根据音频特征生成，适合搜索相似素材。")
-        music_bar.addWidget(self.music_description, 1)
+        catalog = W.QVBoxLayout()
+        catalog.setSpacing(4)
+        self.tag_status = W.QLabel(objectName="context")
+        self.tag_status.setWordWrap(True)
+        catalog.addWidget(self.tag_status)
+        self.tag_groups = W.QWidget()
+        self.tag_groups.setToolTip("标签由本机从选中音乐估算，曲风也会参考文件自带标签。")
+        groups = W.QVBoxLayout(self.tag_groups)
+        groups.setContentsMargins(0, 0, 0, 0)
+        groups.setSpacing(4)
+        self.tag_rows = {}
+        for group, name in CATEGORIES.items():
+            row = W.QHBoxLayout()
+            row.setSpacing(6)
+            title = W.QLabel(name, objectName="context")
+            title.setFixedWidth(34)
+            row.addWidget(title)
+            chips = [W.QLabel(objectName="catalogTag") for _ in range(3)]
+            empty = W.QLabel("未识别", objectName="context")
+            for widget in (*chips, empty):
+                row.addWidget(widget)
+            row.addStretch()
+            groups.addLayout(row)
+            self.tag_rows[group] = (chips, empty)
+        catalog.addWidget(self.tag_groups)
+        music_bar.addLayout(catalog, 1)
         self.copy_music = self.button("复制搜索词", self.copy_music_keywords)
-        music_bar.addWidget(self.copy_music)
+        music_bar.addWidget(self.copy_music, alignment=C.Qt.AlignmentFlag.AlignTop)
         preview.addLayout(music_bar)
         self.show_music_details()
         self.plot = pg.PlotWidget(axisItems={"bottom": TimeAxis(orientation="bottom")},
@@ -242,6 +232,7 @@ class Window(W.QMainWindow):
         self.plot.setYRange(-1.05, 1.08, padding=0)
         self.plot.setXRange(0, 1, padding=0)
         self.plot.setMenuEnabled(False)
+        self.plot.setToolTip("双击添加普通节拍。选中节点后可拖动蓝线，或按 Delete 删除。")
         self.wave = pg.PlotCurveItem(pen=pg.mkPen("#7daecb", width=1), connect="pairs", skipFiniteCheck=True)
         self.plot.addItem(self.wave)
         self.scatter = pg.ScatterPlotItem(pxMode=True, size=9)
@@ -258,6 +249,17 @@ class Window(W.QMainWindow):
         self.drag.hide()
         self.plot.scene().sigMouseClicked.connect(self.plot_click)
         preview.addWidget(self.plot, 1)
+        self.wave_scroll = W.QScrollBar(C.Qt.Orientation.Horizontal, objectName="waveScroll")
+        self.wave_scroll.setAccessibleName("浏览波形")
+        self.wave_scroll.setToolTip("左右浏览放大的波形。")
+        self.wave_scroll.hide()
+        self.wave_scroll.valueChanged.connect(self.scroll_wave)
+        self.plot.getViewBox().sigXRangeChanged.connect(self.sync_wave_scroll)
+        preview.addWidget(self.wave_scroll)
+        for key in (C.Qt.Key.Key_Delete, C.Qt.Key.Key_Backspace):
+            shortcut = G.QShortcut(G.QKeySequence(key), self.plot)
+            shortcut.setContext(C.Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            shortcut.activated.connect(self.delete_selected)
 
         transport = W.QHBoxLayout()
         self.play = self.button("播放", self.play_audio)
@@ -281,21 +283,6 @@ class Window(W.QMainWindow):
         transport.addWidget(self.volume)
         preview.addLayout(transport)
 
-        edit = W.QHBoxLayout()
-        self.node_kind = W.QComboBox()
-        for kind, title in KIND_LABELS.items():
-            self.node_kind.addItem(title, kind)
-        self.node_kind.setCurrentIndex(self.node_kind.findData("beat"))
-        self.node_kind.currentIndexChanged.connect(self.change_node_kind)
-        self.add_node = self.button("在播放头添加节点", self.add_at_playhead)
-        self.remove_node = self.button("删除选中节点", self.delete_selected)
-        self.node_label = W.QLabel("双击波形可添加节点，拖动蓝线可移动选中节点。", objectName="muted")
-        self.node_label.setWordWrap(True)
-        edit.addWidget(self.node_kind)
-        edit.addWidget(self.add_node)
-        edit.addWidget(self.remove_node)
-        edit.addWidget(self.node_label, 1)
-        preview.addLayout(edit)
         body.addLayout(preview, 1)
         layout.addLayout(body, 1)
 
@@ -358,7 +345,6 @@ class Window(W.QMainWindow):
         self.identify.setEnabled(idle)
         self.drag.setMovable(idle)
         self.mode.setEnabled(idle)
-        self.detect.setEnabled(idle)
         self.cancel.setVisible(self.process is not None)
         self.cancel.setEnabled(self.process is not None and not self.cancelled)
         for button in (self.zoom_in, self.zoom_out, self.fit):
@@ -367,8 +353,6 @@ class Window(W.QMainWindow):
         self.pause.setEnabled(playing)
         self.stop.setEnabled(audio and self.player.position() > 0 or playing)
         self.scrub.setEnabled(audio and self.player.duration() > 0)
-        self.add_node.setEnabled(audio and idle)
-        self.remove_node.setEnabled(idle and self.selected_node is not None)
         self.generate.setEnabled(idle and self.ref is not None and bool(self.preview_nodes()))
         self.update.setEnabled(self.generate.isEnabled())
         self.clear.setEnabled(idle and self.ref is not None)
@@ -439,6 +423,7 @@ class Window(W.QMainWindow):
         self.selected_node = None
         self.wave.setData([], [])
         self.plot.setXRange(0, 1, padding=0)
+        self.sync_wave_scroll()
         self.show_music_details()
         self.redraw_nodes()
 
@@ -459,6 +444,9 @@ class Window(W.QMainWindow):
         env = C.QProcessEnvironment.systemEnvironment()
         env.insert("AUTOBEAT_HOME", str(ROOT))
         env.insert("NUMBA_CACHE_DIR", str(ROOT / "cache" / "numba"))
+        env.insert("HF_HOME", str(ROOT / "cache" / "huggingface"))
+        env.insert("HF_HUB_OFFLINE", "1")
+        env.insert("TOKENIZERS_PARALLELISM", "false")
         process.setProcessEnvironment(env)
         process.setProgram(sys.executable)
         process.setArguments(["-m", "autobeat.analysis", mode, str(self.job_spec)])
@@ -466,7 +454,7 @@ class Window(W.QMainWindow):
         process.errorOccurred.connect(lambda reason: self.process_error(process, mode, reason))
         process.start()
         self.message("正在解码选中片段并生成波形…" if mode == "waveform"
-                     else f"正在运行{MODE_NAMES[mode]}，可以继续试听。")
+                     else f"正在运行{MODE_NAMES[mode]}并识别音乐标签…")
         self.update_controls()
 
     def detect_now(self):
@@ -511,6 +499,8 @@ class Window(W.QMainWindow):
                 data = json.loads(out)
                 if code or "error" in data:
                     raise RuntimeError(data.get("error", "音乐分析进程异常退出。"))
+                if data.get("catalog_status") == "failed":
+                    log.warning("Music tag analysis failed: %s", err.strip())
                 self.show_result(data, mode)
             except Exception as exc:
                 log.error("Analysis failed (%s): %s\n%s", mode, str(exc), err)
@@ -528,7 +518,7 @@ class Window(W.QMainWindow):
             self.plot.getViewBox().setLimits(xMin=0, xMax=self.ref.duration, minXRange=min(0.05, self.ref.duration))
             self.fit_wave()
         if mode == "waveform":
-            self.message("已载入真实波形。可试听或开始检测节拍。")
+            self.message("已载入波形。可试听，或点击「识别时间线」开始检测。")
         else:
             manual = [node for node in self.nodes if node.get("manual")]
             self.nodes = list(data["nodes"])
@@ -536,9 +526,10 @@ class Window(W.QMainWindow):
                 self.nodes.append({**node, "id": len(self.nodes) + 1})
             self.bpm, self.detected = data["bpm"], data["model_beats"]
             self.music_details = {
-                **data.get("music", {}),
+                "key": data.get("music", {}).get("key"),
                 "beats_per_bar": data.get("beats_per_bar"),
-                "rhythm_tags": data.get("rhythm_tags", []),
+                "tags": data.get("catalog_tags", {}),
+                "tag_status": data.get("catalog_status"),
             }
             self.show_music_details()
             self.selected_node = None
@@ -547,25 +538,27 @@ class Window(W.QMainWindow):
                          if self.nodes else "分析已完成，当前音乐未读出可用拍点。")
 
     def show_music_details(self):
-        genre = self.music_details.get("genre")
-        tags = self.music_details.get("rhythm_tags", []) + self.music_details.get("traits", [])
-        parts = [f"风格标签  {genre}"] if genre else []
-        if tags:
-            parts.append("风格关键词  " + " / ".join(tags))
-        self.music_description.setText("   ·   ".join(parts) or "风格关键词  —")
+        tags = self.music_details.get("tags", {})
+        status = self.music_details.get("tag_status")
+        message = {
+            None: "检测后显示曲风、情绪和乐器标签。",
+            "missing": "音乐标签模型未安装。重新运行一键安装后可识别曲风、情绪和乐器。",
+            "failed": "音乐标签未能识别，可重新检测。",
+        }.get(status, "")
+        self.tag_status.setText(message)
+        self.tag_status.setVisible(bool(message))
+        self.tag_groups.setVisible(status == "ready" or any(tags.values()))
+        for group, (chips, empty) in self.tag_rows.items():
+            words = tags.get(group, [])
+            empty.setVisible(not words)
+            for index, chip in enumerate(chips):
+                label = words[index] if index < len(words) else ""
+                chip.setText(label)
+                chip.setVisible(bool(label))
 
     def music_keywords(self):
-        detail = self.music_details
-        parts = [f"{self.bpm:.1f} BPM"] if self.bpm is not None else []
-        if detail.get("beats_per_bar"):
-            parts.append(f"每小节 {detail['beats_per_bar']} 拍")
-        if key := detail.get("key"):
-            parts.append(key.replace("♭", "b").replace("♯", "#"))
-        if genre := detail.get("genre"):
-            parts.append(genre)
-        parts.extend(detail.get("rhythm_tags", []))
-        parts.extend(detail.get("traits", []))
-        return " ".join(parts)
+        tags = self.music_details.get("tags", {})
+        return " ".join(dict.fromkeys(word for group in CATEGORIES for word in tags.get(group, [])))
 
     def copy_music_keywords(self):
         W.QApplication.clipboard().setText(self.music_keywords())
@@ -615,10 +608,8 @@ class Window(W.QMainWindow):
         if chosen:
             self.drag.setBounds((0, max(0, self.ref.duration - 0.001)))
             self.drag.setValue(chosen["time"])
-            self.node_label.setText(f"{KIND_LABELS[chosen['kind']]}  {clock(chosen['time'])}  ·  拖动蓝线调整")
         else:
             self.selected_node = None
-            self.node_label.setText("双击波形添加节点，选中后拖动蓝线调整。")
         bpm = f"{self.bpm:.1f}" if self.bpm is not None else "—"
         detected = self.detected if self.detected is not None else '—'
         beats_per_bar = self.music_details.get("beats_per_bar")
@@ -632,27 +623,20 @@ class Window(W.QMainWindow):
         if not points or self.process or self.rpc:
             return
         self.selected_node = points[0].data()
-        node = next((n for n in self.nodes if n["id"] == self.selected_node), None)
-        if node:
-            hold = C.QSignalBlocker(self.node_kind)
-            self.node_kind.setCurrentIndex(self.node_kind.findData(node["kind"]))
-            del hold
+        self.plot.setFocus()
         event.accept()
         self.redraw_nodes()
-
-    def add_at_playhead(self):
-        self.insert_node(self.player.position() / 1000)
 
     def insert_node(self, seconds):
         if not self.ref or self.process or self.rpc or not self.audio_path:
             return
         seconds = max(0, min(seconds, self.ref.duration - 0.001))
-        kind = self.node_kind.currentData()
         identifier = max((node["id"] for node in self.nodes), default=0) + 1
         self.nodes.append({"id": identifier, "time": seconds - self.offset_seconds(),
-                           "kind": kind, "strength": 1.0, "manual": True})
+                           "kind": "beat", "strength": 1.0, "manual": True})
         self.selected_node = identifier
-        self.filters[kind].setChecked(True)
+        self.filters["beat"].setChecked(True)
+        self.plot.setFocus()
         self.redraw_nodes()
 
     def finish_drag(self):
@@ -666,19 +650,10 @@ class Window(W.QMainWindow):
         self.redraw_nodes()
 
     def delete_selected(self):
+        if self.process or self.rpc or self.selected_node is None:
+            return
         self.nodes = [node for node in self.nodes if node["id"] != self.selected_node]
         self.selected_node = None
-        self.redraw_nodes()
-
-    def change_node_kind(self):
-        if self.process or self.rpc:
-            return
-        for node in self.nodes:
-            if node["id"] == self.selected_node:
-                node["kind"] = self.node_kind.currentData()
-                node["manual"] = True
-                self.filters[node["kind"]].setChecked(True)
-                break
         self.redraw_nodes()
 
     def plot_click(self, event):
@@ -697,6 +672,33 @@ class Window(W.QMainWindow):
     def fit_wave(self):
         if self.ref:
             self.plot.setXRange(0, self.ref.duration, padding=0)
+
+    def sync_wave_scroll(self, *_):
+        if not self.ref or not self.audio_path:
+            self.wave_scroll.hide()
+            return
+        duration = self.ref.duration
+        first, last = self.plot.getViewBox().viewRange()[0]
+        available = max(0.0, duration - (last - first))
+        if available <= duration * 1e-4:
+            self.wave_scroll.hide()
+            return
+        scroll = self.wave_scroll
+        maximum = max(1, round(WAVE_SCROLL_STEPS * available / duration))
+        with C.QSignalBlocker(scroll):
+            scroll.setRange(0, maximum)
+            scroll.setPageStep(max(1, WAVE_SCROLL_STEPS - maximum))
+            scroll.setSingleStep(max(1, scroll.pageStep() // 10))
+            scroll.setValue(round(maximum * first / available))
+        scroll.show()
+
+    def scroll_wave(self, value):
+        if not self.ref or not self.wave_scroll.maximum():
+            return
+        first, last = self.plot.getViewBox().viewRange()[0]
+        width = last - first
+        start = max(0.0, self.ref.duration - width) * value / self.wave_scroll.maximum()
+        self.plot.setXRange(start, start + width, padding=0)
 
     def zoom(self, factor):
         if self.ref:
@@ -781,9 +783,7 @@ class Window(W.QMainWindow):
 
 
 def main():
-    ROOT.mkdir(parents=True, exist_ok=True)
-    logging.basicConfig(filename=ROOT / "autobeat.log", level=logging.INFO,
-                        format="%(asctime)s %(levelname)s %(message)s")
+    initialize_log(ROOT / "autobeat.log")
     if sys.platform == "darwin":
         # Keep the auxiliary window without a separate Dock entry.
         C.QCoreApplication.setAttribute(C.Qt.ApplicationAttribute.AA_PluginApplication)

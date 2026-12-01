@@ -1,0 +1,10 @@
+{
+  "id": "subtitle-search",
+  "name": "字幕检索",
+  "version": "1.0.0",
+  "entry": "字幕检索.lua",
+  "package": "subtitle-search-macos.zip",
+  "runtime": "host-lua",
+  "install": "一键安装.command",
+  "uninstall": "一键卸载.command"
+}

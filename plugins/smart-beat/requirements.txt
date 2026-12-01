@@ -7,3 +7,4 @@ librosa==0.11.0
 torch==2.8.0
 torchaudio==2.8.0
 beat-this==1.1.0
+transformers==4.57.6

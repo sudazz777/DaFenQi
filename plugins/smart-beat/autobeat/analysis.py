@@ -13,9 +13,12 @@ import sys
 import tempfile
 from pathlib import Path
 
-from .music import beats_per_bar, describe_audio, rhythm_tags, tagged_genre
+from dafenqi_shared.resources import model_root, support_root
 
-ROOT = Path(os.environ.get("AUTOBEAT_HOME", str(Path.home() / "Library/Application Support/AutoBeat")))
+from .catalog import MODEL_DIRECTORY, classify_audio, metadata_genres
+from .music import beats_per_bar, estimate_audio_key, tagged_genre
+
+ROOT = support_root("AutoBeat", "AUTOBEAT_HOME")
 ENGINE_VERSION = 5
 SAMPLE_RATE = 44100
 MODEL = "final0.ckpt"
@@ -138,7 +141,7 @@ def decode(spec: dict, folder: Path):
 
 
 def model_path() -> Path:
-    path = ROOT / "models" / MODEL
+    path = model_root(ROOT) / MODEL
     if not path.is_file():
         raise RuntimeError("Beat This! 模型未安装，请运行安装程序。")
     with path.open("rb") as file:
@@ -152,7 +155,7 @@ def separate_drums(samples, sample_rate):
     from demucs.apply import apply_model
     from demucs.states import load_model
 
-    root = ROOT / "models" / "demucs"
+    root = model_root(ROOT) / "demucs"
     weights = root / DRUM_CHECKPOINT
     if not weights.is_file():
         raise RuntimeError("未安装高精度模式的 Demucs 鼓声模型。")
@@ -275,15 +278,15 @@ def music_profile(mono, sr, source: Path, folder: Path):
     path = folder / "music-profile.json"
     if path.is_file():
         return json.loads(path.read_text(encoding="utf-8"))
-    profile = describe_audio(mono, sr)
     _, description = ffmpeg_call(["-protocol_whitelist", "file,pipe", "-i", str(source)])
-    profile["genre"] = tagged_genre(description)
+    profile = {"key": estimate_audio_key(mono, sr), "genre": tagged_genre(description)}
     json_write(path, profile)
     return profile
 
 
 def analyze(audio: Path, folder: Path, mode: str, source: Path):
-    result_path = folder / f"{mode}-music.json"
+    model_version = MODEL_SHA256[:12] + (DRUM_SHA256[:12] if mode == "high" else "")
+    result_path = folder / f"{mode}-{model_version}.json"
     if result_path.is_file():
         return json.loads(result_path.read_text(encoding="utf-8"))
     import numpy as np
@@ -308,7 +311,6 @@ def analyze(audio: Path, folder: Path, mode: str, source: Path):
         transients, kicks = onsets(mono, drum, sr)
     bpm, count, nodes = build_nodes(beats, downbeats, transients, kicks, samples, sr, len(mono) / sr)
     data = {"bpm": bpm, "nodes": nodes, "model_beats": count, "beats_per_bar": beats_per_bar(beats, downbeats)}
-    data["rhythm_tags"] = rhythm_tags(beats, bpm)
     try:
         data["music"] = music_profile(mono, sr, source, folder)
     except (OSError, RuntimeError, ValueError) as exc:
@@ -316,6 +318,29 @@ def analyze(audio: Path, folder: Path, mode: str, source: Path):
     else:
         json_write(result_path, data)
     return data
+
+
+def music_catalog(audio: Path, folder: Path, file_genre: str):
+    cache = folder / "catalog-tags-v1.json"
+    model_path = model_root(ROOT) / MODEL_DIRECTORY
+    weights = model_path / "pytorch_model.bin"
+    source_tags = metadata_genres(file_genre)
+    if not weights.is_file():
+        return {"catalog_tags": {"genre": source_tags}, "catalog_status": "missing"}
+    model_stat = weights.stat()
+    model_version = [model_stat.st_size, model_stat.st_mtime_ns]
+    if cache.is_file():
+        saved = json.loads(cache.read_text(encoding="utf-8"))
+        if saved.get("model_version") == model_version:
+            return {"catalog_tags": saved["tags"], "catalog_status": "ready"}
+    try:
+        tags = classify_audio(audio, model_path)
+    except (ImportError, OSError, RuntimeError, TypeError, ValueError) as exc:
+        print(f"Music tags unavailable: {ascii(exc)}", file=sys.stderr)
+        return {"catalog_tags": {"genre": source_tags}, "catalog_status": "failed"}
+    tags["genre"] = list(dict.fromkeys(source_tags + tags.get("genre", [])))[:3]
+    json_write(cache, {"model_version": model_version, "tags": tags})
+    return {"catalog_tags": tags, "catalog_status": "ready"}
 
 
 def evict(active: Path):
@@ -341,6 +366,7 @@ def run(spec, mode):
     result = {"audio": str(audio), "waveform": str(waveform)}
     if mode != "waveform":
         result.update(analyze(audio, folder, mode, Path(spec["path"])))
+        result.update(music_catalog(audio, folder, result.get("music", {}).get("genre", "")))
     verify_source(spec)
     evict(folder)
     return result

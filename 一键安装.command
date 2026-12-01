@@ -33,6 +33,7 @@ fi
 
 task_dir="$(cd -- "$(dirname -- "$0")" && pwd)"
 source_path="$task_dir/scripts/优化媒体检测.lua"
+if [[ ! -f "$source_path" ]]; then source_path="$task_dir/plugins/optimized-media/优化媒体检测.lua"; fi
 scripts_dir="$HOME/Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion/Scripts/Utility"
 target_path="$scripts_dir/优化媒体检测.lua"
 
