@@ -32,18 +32,6 @@ def beats_per_bar(beats, downbeats):
     return None
 
 
-def rhythm_tags(beats, bpm):
-    import numpy as np
-
-    if bpm is None:
-        return []
-    speed = "慢速" if bpm < 85 else "快速" if bpm >= 130 else "中速"
-    gaps = np.diff(np.sort(np.unique(beats)))
-    if len(gaps) >= 8 and np.mean(np.abs(gaps - 60 / bpm) <= 0.08 * (60 / bpm)) >= 0.85:
-        return [speed, "节奏稳定"]
-    return [speed]
-
-
 def tagged_genre(probe: str) -> str:
     match = re.search(r"^[ \t]+genre[ \t]*:[ \t]*(.+)$", probe, flags=re.IGNORECASE | re.MULTILINE)
     if not match:
@@ -82,7 +70,7 @@ def estimate_key(chroma_groups):
     return f"{notes[winner % 12]} {mode}"
 
 
-def describe_audio(mono, sr):
+def estimate_audio_key(mono, sr):
     """Use at most six short windows to bound extra work on long tracks."""
     import librosa
     import numpy as np
@@ -92,11 +80,7 @@ def describe_audio(mono, sr):
     window = min(sr * 6, len(mono))
     count = min(6, len(mono) // window) if window else 0
     reduced_sr = sr / 3
-    frequencies = np.fft.rfftfreq(fft_size, d=1 / reduced_sr)
-    low_band = (frequencies >= 40) & (frequencies <= 160)
-    usable_band = frequencies >= 40
     chroma_groups = []
-    bass_fractions, centroids, levels = [], [], []
     for start in np.linspace(0, len(mono) - window, count, dtype=int):
         sample = resample_poly(mono[start:start + window], 1, 3)
         if len(sample) < fft_size:
@@ -107,10 +91,6 @@ def describe_audio(mono, sr):
         active = energy > max(1e-4, np.percentile(energy, 95) * 0.01)
         if np.count_nonzero(active) < 10:
             continue
-        active_power = power[:, active].mean(axis=1)
-        bass_fractions.append(active_power[low_band].sum() / max(active_power[usable_band].sum(), 1e-9))
-        centroids.append(np.average(frequencies, weights=magnitude[:, active].mean(axis=1)))
-        levels.extend(energy[active])
         harmonic, _ = librosa.decompose.hpss(magnitude, margin=(2.0, 1.0))
         harmonic = harmonic[:, active]
         harmonic_power = harmonic ** 2
@@ -120,16 +100,4 @@ def describe_audio(mono, sr):
                                                 n_fft=fft_size, tuning=0.0, norm=1)
             chroma_groups.append(chroma.mean(axis=1))
 
-    traits = []
-    if bass_fractions:
-        if np.median(bass_fractions) >= 0.38:
-            traits.append("低频突出")
-        brightness = np.median(centroids)
-        if brightness >= 2500:
-            traits.append("音色明亮")
-        elif brightness <= 1150:
-            traits.append("音色偏暖")
-        low, high = np.percentile(levels, [15, 90])
-        if high >= 12 * low:
-            traits.append("动态起伏明显")
-    return {"key": estimate_key(chroma_groups), "traits": traits}
+    return estimate_key(chroma_groups)

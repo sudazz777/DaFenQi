@@ -59,7 +59,7 @@ os.execute = function() error("No shell execution allowed in test") end
 os.remove = function() error("No deletion allowed") end
 os.rename = function() error("No media modification allowed") end
 print = function(message) printed[#printed + 1] = message end
-assert(loadfile("scripts/OptimizedMediaDiagnostic.lua"))()
+assert(loadfile("plugins/optimized-media/OptimizedMediaDiagnostic.lua"))()
 assert(output, table.concat(printed, "\n"))
 assert(output:find("media-nested", 1, true))
 assert(output:find("Clips inspected: 2", 1, true))
@@ -69,13 +69,13 @@ assert(listingCalls == 2)
 -- Missing settings should still produce a useful report without guessing paths.
 settings = nil
 output = nil
-assert(loadfile("scripts/OptimizedMediaDiagnostic.lua"))()
+assert(loadfile("plugins/optimized-media/OptimizedMediaDiagnostic.lua"))()
 assert(output and output:find("<unavailable>", 1, true))
 assert(listingCalls == 2)
 
 -- No project should fail before writing a report.
 project = nil
 output = nil
-assert(loadfile("scripts/OptimizedMediaDiagnostic.lua"))()
+assert(loadfile("plugins/optimized-media/OptimizedMediaDiagnostic.lua"))()
 assert(output == nil)
 assert(printed[#printed]:find("请先打开项目", 1, true))

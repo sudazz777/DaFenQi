@@ -6,6 +6,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 from package_srt_macos import LEGACY_NAMES, PLUGINS, ROOT, add_file
+from plugin_packages import script_source
 
 
 SUBTITLE_SEARCH = "字幕检索.lua"
@@ -57,7 +58,7 @@ def build(destination: Path, *, plugin=None) -> None:
         files, legacy = SCRIPTS, LEGACY_SCRIPTS
         install, remove = "一键安装全部.command", "一键删除全部.command"
     template = (ROOT / "tools/all-plugins.command.in").read_text(encoding="utf-8")
-    scripts = {name: (ROOT / "scripts" / name).read_bytes() for name in files}
+    scripts = {name: script_source(name) for name in files}
     guide = GUIDE.format(title=title, install=install, remove=remove,
                          plugins="\n".join(f"• {Path(name).stem}" for name in files),
                          usage="\n\n".join(USAGE[name] for name in files if name in USAGE))

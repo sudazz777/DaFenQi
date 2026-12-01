@@ -5,6 +5,9 @@ readonly autob_dir="$HOME/Library/Application Support/AutoBeat"
 readonly launcher_dir="$HOME/Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion/Scripts/Utility"
 readonly launcher="$launcher_dir/智能踩点助手.py"
 readonly previous_launcher="$launcher_dir/AutoBeat 智能踩点助手.py"
+if [[ -L "$autob_dir" ]]; then
+    echo '智能踩点助手目录是符号链接，请先核查安装位置。'; exit 1
+fi
 if [[ -f "$autob_dir/app.lock" ]]; then
     app_pid="$(head -n 1 "$autob_dir/app.lock")"
     if [[ "$app_pid" =~ ^[0-9]+$ ]] && /bin/ps -p "$app_pid" -o command= | /usr/bin/grep -q 'autobeat.app'; then
@@ -35,4 +38,10 @@ if [[ -d "$autob_dir" ]] && ! mv "$autob_dir" "$trash/"; then
     for path in "${moved[@]+"${moved[@]}"}"; do mv "$trash/$(basename "$path")" "$path"; done
     exit 1
 fi
-echo '已将智能踩点助手运行环境、配置和启动脚本移到废纸篓。重启达芬奇后脚本菜单会更新。'
+retired="$trash/AutoBeat"
+if [[ -d "$retired" ]]; then
+    # Reclaim disk space immediately. Only remove the assistant's managed downloads and runtimes.
+    /bin/rm -rf -- "$retired/models" "$retired/cache" "$retired/bootstrap" "$retired/python" "$retired"/runtime-*
+fi
+echo '已删除智能踩点助手下载的模型、缓存和独立运行环境。启动脚本和配置已移到废纸篓。'
+echo '重新打开达芬奇后，脚本菜单会更新。'

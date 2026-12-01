@@ -2,16 +2,15 @@
 
 from __future__ import annotations
 
-import importlib
 import math
 import os
-import sys
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
 from typing import Iterable
 
-MODULES = Path("/Library/Application Support/Blackmagic Design/DaVinci Resolve/Developer/Scripting/Modules")
+from dafenqi_shared.resolve import ResolveError, TimelineRef, connect as connect_resolve, current, rate
+
 COLOR_NAMES = (
     "Blue", "Cyan", "Green", "Yellow", "Red", "Pink", "Purple", "Fuchsia",
     "Rose", "Lavender", "Sky", "Mint", "Lemon", "Sand", "Cocoa", "Cream",
@@ -23,45 +22,8 @@ TAG = "AutoBeatPY:v1"
 NOTE = "AutoBeat 智能踩点助手"
 
 
-class ResolveError(RuntimeError):
-    pass
-
-
 def connect():
-    location = Path(os.environ.get("AUTOBEAT_RESOLVE_MODULES", str(MODULES))).expanduser()
-    if not (location / "DaVinciResolveScript.py").is_file():
-        raise ResolveError("找不到达芬奇官方 Python 脚本模块。请确认已安装 DaVinci Resolve Studio。")
-    if str(location) not in sys.path:
-        sys.path.insert(0, str(location))
-    try:
-        scripting = importlib.import_module("DaVinciResolveScript")
-        app = scripting.scriptapp("Resolve")
-    except (ImportError, OSError) as exc:
-        raise ResolveError(f"无法加载达芬奇 Python 脚本接口。{exc}") from exc
-    if not app:
-        raise ResolveError("未连接到达芬奇。请打开 Studio，在「偏好设置 → 系统 → 常规」将外部脚本访问设为 Local，再点击「识别时间线」。")
-    if not app.IsStudio() or str(app.GetVersionString()).split(".")[0] != "21":
-        raise ResolveError("此版本适用于 DaVinci Resolve Studio 21。")
-    return app
-
-
-def rate(value: object) -> Fraction:
-    text = str(value).strip().split()[0]
-    ntcs = {"23.976": Fraction(24000, 1001), "23.98": Fraction(24000, 1001),
-            "29.97": Fraction(30000, 1001), "47.952": Fraction(48000, 1001),
-            "59.94": Fraction(60000, 1001), "119.88": Fraction(120000, 1001)}
-    result = ntcs[text] if text in ntcs else Fraction(text)
-    if result <= 0:
-        raise ResolveError("无法读取时间线帧率。")
-    return result
-
-
-@dataclass(frozen=True)
-class TimelineRef:
-    project_id: str
-    timeline_id: str
-    project: str
-    timeline: str
+    return connect_resolve(modules=os.environ.get("AUTOBEAT_RESOLVE_MODULES"), required_major=21)
 
 
 @dataclass(frozen=True)
@@ -100,14 +62,6 @@ class ClipRef:
 
 def _items(value):
     return value.values() if isinstance(value, dict) else (value or ())
-
-
-def current(app):
-    project = app.GetProjectManager().GetCurrentProject()
-    timeline = project and project.GetCurrentTimeline()
-    if not timeline:
-        raise ResolveError("请在达芬奇打开一个工程和一条时间线。")
-    return timeline, TimelineRef(project.GetUniqueId(), timeline.GetUniqueId(), project.GetName(), timeline.GetName())
 
 
 def resolve_clip(app, expected: TimelineRef, track: int, clip_id: str):

@@ -1,0 +1,65 @@
+{
+  "schema": 1,
+  "plugins": [
+    {
+      "id": "optimized-media",
+      "name": "优化媒体检测",
+      "version": "1.0.0",
+      "entry": "优化媒体检测.lua",
+      "package": "DaFenQi-macOS.zip",
+      "runtime": "host-lua",
+      "install": "一键安装.command",
+      "uninstall": "一键卸载.command",
+      "sha256": "ae74c89ce49a46e2772f0ec7e9cd85b4705578a810d31bdc571c5fa3b078bc62",
+      "entrySha256": "596c95ae5f210d16f30e13f98c990cc559cc4eacddc5952a33c405973076818a"
+    },
+    {
+      "id": "smart-beat",
+      "name": "智能踩点助手",
+      "version": "1.0.4",
+      "entry": "智能踩点助手.py",
+      "package": "smart-beat-macos.zip",
+      "runtime": "desktop-python",
+      "install": "一键安装.command",
+      "uninstall": "一键卸载.command",
+      "sha256": "54f5c02e861b6c5729a71d82ae8090ec78d1cc71430b243604db8a4c07fbc1d8",
+      "entrySha256": "f76bddcc497cda8d3c34e9b1d98e51af7dd393501d90ecc622c4bb85864e0b07"
+    },
+    {
+      "id": "srt-subtitle-style-presets",
+      "name": "字幕样式预设",
+      "version": "1.0.0",
+      "entry": "字幕样式预设.py",
+      "package": "srt-subtitle-style-presets.zip",
+      "runtime": "host-python",
+      "install": "一键安装.command",
+      "uninstall": "一键卸载.command",
+      "sha256": "e9cd17bddbbc4071ec0f28719e12c6fcd9c895882a2cdb26c14c5212b10eaec5",
+      "entrySha256": "7a5653a476307863e1d1ad1eba0f702d319022d808c665909941994860a8b2d3"
+    },
+    {
+      "id": "srt-to-plain-text",
+      "name": "SRT 转普通文本",
+      "version": "1.0.0",
+      "entry": "SRT 转普通文本.py",
+      "package": "srt-to-plain-text.zip",
+      "runtime": "host-python",
+      "install": "一键安装.command",
+      "uninstall": "一键卸载.command",
+      "sha256": "caf4078f9f6a60171d375e24d1e29ad0206ed689d4ad80e40975f5b5c7cdbbc8",
+      "entrySha256": "f2063c6857faa1fe332d8359a071500f74b23062d4691643577c3792b3761974"
+    },
+    {
+      "id": "subtitle-search",
+      "name": "字幕检索",
+      "version": "1.0.0",
+      "entry": "字幕检索.lua",
+      "package": "subtitle-search-macos.zip",
+      "runtime": "host-lua",
+      "install": "一键安装.command",
+      "uninstall": "一键卸载.command",
+      "sha256": "a007428348ad64c78970c35fa2e0f87e660e0f46c39bdc5407ff5dc528b464e8",
+      "entrySha256": "e30232c4396d2a5eb4e30ffae12768656b6ffd47e5ded21dff874dd7b06c3107"
+    }
+  ]
+}

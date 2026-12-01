@@ -1,6 +1,8 @@
-# 仓库协作约定
+# DaFenQi 仓库协作约定
 
-- 用户要求后续默认直接在仓库默认分支 `main` 上更新和发布，不另建 `codex/*` 分支或 PR，除非用户另有要求。
-- 安装包放在 `main` 的 `dist/`，只通过仓库首页 README 的下载直达链接提供下载。后续版本直接更新 `dist/` 中的 ZIP，不创建 GitHub Releases。
-- 修改优化媒体检测安装包内文件后，运行 `python3 tools/package_macos.py dist/DaFenQi-macOS.zip`。更新 SRT 插件后，运行 `python3 tools/package_srt_macos.py dist`。任一插件脚本或全量安装工具变化时，同时运行 `python3 tools/package_all_macos.py dist/DaFenQi-All-macOS.zip`。
-- 面向用户的安装、卸载文件使用中文名称，安装说明与它们放在同一目录。
+- 所有插件在 `plugins/<id>/` 保持独立入口、版本、业务逻辑、测试和安装方式。新增工具登记 `plugin.json`，勿复制已有公共能力。
+- `shared/` 管理不同宿主可共用的主题、时间码、达芬奇连接、模型下载、应用数据和日志。宿主内脚本与独立桌面 Python 使用各自的兼容运行方式。
+- `manager/` 提供安装、卸载和稳定版更新入口。下载索引由打包工具生成，安装包只包含源码和必要资源。模型按需校验、复用或下载。
+- `main` 保持稳定。开发使用短期 `feature/`、`fix/` 或 `experiment/` 分支。合入前验证各插件入口、兼容性、安装包和回滚路径。
+- 优先保证智能踩点助手和字幕检索可用。抽取公共组件时 保留既有交互及达芬奇工程行为。
+- 安装和卸载入口使用中文名称。主分支保留 `dist/` 的小型安装包。模型和完整依赖归档留在本机。

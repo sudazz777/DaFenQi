@@ -1,4 +1,4 @@
-local M=assert(loadfile('scripts/优化媒体检测.lua'))('DaFenQiCore')
+local M=assert(loadfile('plugins/optimized-media/优化媒体检测.lua'))('DaFenQiCore')
 local base=assert(os.getenv('DAFENQI_TEST_ROOT'))
 assert(base:match('/tests/DaFenQi%-cleaner%-[^/]+$'), 'Test root must be a disposable fixture directory')
 local A=string.rep('a',32)
