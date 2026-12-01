@@ -54,7 +54,14 @@ QPushButton:hover, QComboBox:hover {border-color:#78a4c9;}
 QPushButton:pressed {background:#242f3e;}
 QPushButton#primary {background:#2875a7;border-color:#4e98c4;color:white;font-weight:600;}
 QPushButton#primary:hover {background:#3286bd;}
-QPushButton:disabled, QComboBox:disabled, QSpinBox:disabled {color:#747e8e;background:#262b35;border-color:#353c4a;}
+QPushButton#identifyTimeline {background:#644e91;border-color:#9077bf;color:white;font-weight:600;}
+QPushButton#identifyTimeline:hover {background:#745ca3;}
+QPushButton#updateMarkers {background:#28694b;border-color:#53936f;color:white;font-weight:600;}
+QPushButton#updateMarkers:hover {background:#327b58;}
+QPushButton:disabled, QPushButton#primary:disabled, QPushButton#identifyTimeline:disabled,
+QPushButton#updateMarkers:disabled, QComboBox:disabled, QSpinBox:disabled {
+    color:#747e8e;background:#262b35;border-color:#353c4a;
+}
 QComboBox QAbstractItemView {background:#292f3a;selection-background-color:#3b6281;color:#edf1f7;}
 QSlider::groove:horizontal {height:4px;background:#393f4d;border-radius:2px;}
 QSlider::sub-page:horizontal {background:#649abd;border-radius:2px;}
@@ -116,6 +123,7 @@ class Window(W.QMainWindow):
         self.nodes = []
         self.bpm = None
         self.detected = None
+        self.music_details = {}
         self.selected_node = None
         self.closing = False
         self.cancelled = False
@@ -128,14 +136,7 @@ class Window(W.QMainWindow):
         layout.setContentsMargins(14, 14, 14, 12)
         layout.setSpacing(10)
         self.setCentralWidget(root)
-        header = W.QHBoxLayout()
-        heading = W.QLabel(APP_NAME, objectName="title")
-        header.addWidget(heading)
-        header.addStretch()
-        self.identify = self.button("识别时间线", self.detect_now)
-        self.identify.setToolTip("识别达芬奇时间线选中的音乐，并直接检测节拍。")
-        header.addWidget(self.identify)
-        layout.addLayout(header)
+        layout.addWidget(W.QLabel(APP_NAME, objectName="title"))
         self.context = W.QLabel("正在读取达芬奇工程…", objectName="context")
         self.context.setTextFormat(C.Qt.TextFormat.PlainText)
         self.context.setWordWrap(True)
@@ -154,6 +155,11 @@ class Window(W.QMainWindow):
         control_layout.setSpacing(8)
         controls.setFixedWidth(244)
         body.addWidget(controls)
+
+        self.identify = self.button("识别时间线", self.detect_now)
+        self.identify.setObjectName("identifyTimeline")
+        self.identify.setToolTip("识别达芬奇时间线选中的音乐，并直接检测节拍。")
+        control_layout.addWidget(self.identify)
 
         form = W.QFormLayout()
         form.setVerticalSpacing(8)
@@ -185,9 +191,9 @@ class Window(W.QMainWindow):
         control_layout.addWidget(W.QLabel("节拍类型与标记颜色"))
         self.filters = {}
         self.colors = {}
-        for kind, label in KIND_LABELS.items():
+        for kind in ("downbeat", "beat", "turn", "kick", "transient"):
             row = W.QHBoxLayout()
-            check = W.QCheckBox(label)
+            check = W.QCheckBox(KIND_LABELS[kind])
             check.setChecked(self.settings.value(f"visible/{kind}", True, bool))
             check.toggled.connect(self.redraw_nodes)
             dropdown = W.QComboBox()
@@ -207,15 +213,26 @@ class Window(W.QMainWindow):
 
         preview = W.QVBoxLayout()
         graph_bar = W.QHBoxLayout()
-        self.stats = W.QLabel("BPM —   ·   检测拍点 —   ·   预览 0", objectName="stat")
-        graph_bar.addWidget(self.stats)
-        graph_bar.addStretch()
+        self.stats = W.QLabel(objectName="stat")
+        self.stats.setWordWrap(True)
+        graph_bar.addWidget(self.stats, 1)
         self.zoom_in = self.button("放大", lambda: self.zoom(0.65))
         self.zoom_out = self.button("缩小", lambda: self.zoom(1.55))
         self.fit = self.button("适应", self.fit_wave)
         for widget in (self.zoom_in, self.zoom_out, self.fit):
             graph_bar.addWidget(widget)
         preview.addLayout(graph_bar)
+        music_bar = W.QHBoxLayout()
+        self.music_description = W.QLabel(objectName="context")
+        self.music_description.setTextFormat(C.Qt.TextFormat.PlainText)
+        self.music_description.setWordWrap(True)
+        self.music_description.setSizePolicy(W.QSizePolicy.Policy.Ignored, W.QSizePolicy.Policy.Preferred)
+        self.music_description.setToolTip("风格标签来自音乐文件。关键词根据音频特征生成，适合搜索相似素材。")
+        music_bar.addWidget(self.music_description, 1)
+        self.copy_music = self.button("复制搜索词", self.copy_music_keywords)
+        music_bar.addWidget(self.copy_music)
+        preview.addLayout(music_bar)
+        self.show_music_details()
         self.plot = pg.PlotWidget(axisItems={"bottom": TimeAxis(orientation="bottom")},
                                   background="#171c24")
         self.plot.setMinimumHeight(220)
@@ -285,6 +302,7 @@ class Window(W.QMainWindow):
         actions = W.QHBoxLayout()
         self.generate = self.button("生成标记", lambda: self.write("generate"), primary=True)
         self.update = self.button("更新标记", lambda: self.write("update"))
+        self.update.setObjectName("updateMarkers")
         self.clear = self.button("清除插件标记", lambda: self.write("clear"))
         self.revert = self.button("撤销本次操作", lambda: self.write("undo"))
         self.clear.setToolTip("只清除本插件写入、且位于当前裁切范围内的片段标记。")
@@ -303,7 +321,7 @@ class Window(W.QMainWindow):
         self.player.errorOccurred.connect(self.playback_error)
         self.player.playbackStateChanged.connect(self.update_controls)
         self.player.mediaStatusChanged.connect(self.update_controls)
-        self.update_controls()
+        self.redraw_nodes()
         C.QTimer.singleShot(0, self.load_context)
 
     @staticmethod
@@ -355,6 +373,7 @@ class Window(W.QMainWindow):
         self.update.setEnabled(self.generate.isEnabled())
         self.clear.setEnabled(idle and self.ref is not None)
         self.revert.setEnabled(idle and self.undo is not None and self.ref == self.undo.reference)
+        self.copy_music.setEnabled(idle and bool(self.music_keywords()))
 
     def run_resolve(self, operation, on_done, message):
         if self.rpc or self.process:
@@ -416,9 +435,11 @@ class Window(W.QMainWindow):
         self.nodes.clear()
         self.bpm = None
         self.detected = None
+        self.music_details = {}
         self.selected_node = None
         self.wave.setData([], [])
         self.plot.setXRange(0, 1, padding=0)
+        self.show_music_details()
         self.redraw_nodes()
 
     def run_process(self, mode):
@@ -514,10 +535,41 @@ class Window(W.QMainWindow):
             for node in manual:
                 self.nodes.append({**node, "id": len(self.nodes) + 1})
             self.bpm, self.detected = data["bpm"], data["model_beats"]
+            self.music_details = {
+                **data.get("music", {}),
+                "beats_per_bar": data.get("beats_per_bar"),
+                "rhythm_tags": data.get("rhythm_tags", []),
+            }
+            self.show_music_details()
             self.selected_node = None
             self.redraw_nodes()
             self.message("分析完成。可筛选或调整节点，再将预览写入所选音乐片段。"
                          if self.nodes else "分析已完成，当前音乐未读出可用拍点。")
+
+    def show_music_details(self):
+        genre = self.music_details.get("genre")
+        tags = self.music_details.get("rhythm_tags", []) + self.music_details.get("traits", [])
+        parts = [f"风格标签  {genre}"] if genre else []
+        if tags:
+            parts.append("风格关键词  " + " / ".join(tags))
+        self.music_description.setText("   ·   ".join(parts) or "风格关键词  —")
+
+    def music_keywords(self):
+        detail = self.music_details
+        parts = [f"{self.bpm:.1f} BPM"] if self.bpm is not None else []
+        if detail.get("beats_per_bar"):
+            parts.append(f"每小节 {detail['beats_per_bar']} 拍")
+        if key := detail.get("key"):
+            parts.append(key.replace("♭", "b").replace("♯", "#"))
+        if genre := detail.get("genre"):
+            parts.append(genre)
+        parts.extend(detail.get("rhythm_tags", []))
+        parts.extend(detail.get("traits", []))
+        return " ".join(parts)
+
+    def copy_music_keywords(self):
+        W.QApplication.clipboard().setText(self.music_keywords())
+        self.message("已复制音乐搜索词。")
 
     def preview_nodes(self):
         if not self.ref:
@@ -569,7 +621,11 @@ class Window(W.QMainWindow):
             self.node_label.setText("双击波形添加节点，选中后拖动蓝线调整。")
         bpm = f"{self.bpm:.1f}" if self.bpm is not None else "—"
         detected = self.detected if self.detected is not None else '—'
-        self.stats.setText(f"BPM {bpm}   ·   检测拍点 {detected}   ·   预览 {len(spots)}")
+        beats_per_bar = self.music_details.get("beats_per_bar")
+        unknown = "—" if self.detected is None else "不确定"
+        meter = f"每小节 {beats_per_bar} 拍" if beats_per_bar else f"拍号 {unknown}"
+        key = (self.music_details.get("key") or unknown).replace(" major", " 大调").replace(" minor", " 小调")
+        self.stats.setText(f"BPM {bpm}   ·   {meter}   ·   KEY {key}   ·   拍点 {detected} / 预览 {len(spots)}")
         self.update_controls()
 
     def node_clicked(self, _, points, event):

@@ -13,6 +13,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from .music import beats_per_bar, describe_audio, rhythm_tags, tagged_genre
+
 ROOT = Path(os.environ.get("AUTOBEAT_HOME", str(Path.home() / "Library/Application Support/AutoBeat")))
 ENGINE_VERSION = 5
 SAMPLE_RATE = 44100
@@ -269,8 +271,19 @@ def build_nodes(beats, downbeats, transients, kicks, samples, sr, duration):
     return bpm, len(beats), sorted(nodes, key=lambda node: node["time"])
 
 
-def analyze(audio: Path, folder: Path, mode: str):
-    result_path = folder / f"{mode}.json"
+def music_profile(mono, sr, source: Path, folder: Path):
+    path = folder / "music-profile.json"
+    if path.is_file():
+        return json.loads(path.read_text(encoding="utf-8"))
+    profile = describe_audio(mono, sr)
+    _, description = ffmpeg_call(["-protocol_whitelist", "file,pipe", "-i", str(source)])
+    profile["genre"] = tagged_genre(description)
+    json_write(path, profile)
+    return profile
+
+
+def analyze(audio: Path, folder: Path, mode: str, source: Path):
+    result_path = folder / f"{mode}-music.json"
     if result_path.is_file():
         return json.loads(result_path.read_text(encoding="utf-8"))
     import numpy as np
@@ -294,8 +307,14 @@ def analyze(audio: Path, folder: Path, mode: str):
         drum = separate_drums(samples, sr) if mode == "high" else mono
         transients, kicks = onsets(mono, drum, sr)
     bpm, count, nodes = build_nodes(beats, downbeats, transients, kicks, samples, sr, len(mono) / sr)
-    data = {"bpm": bpm, "nodes": nodes, "model_beats": count}
-    json_write(result_path, data)
+    data = {"bpm": bpm, "nodes": nodes, "model_beats": count, "beats_per_bar": beats_per_bar(beats, downbeats)}
+    data["rhythm_tags"] = rhythm_tags(beats, bpm)
+    try:
+        data["music"] = music_profile(mono, sr, source, folder)
+    except (OSError, RuntimeError, ValueError) as exc:
+        print(f"Music profile unavailable: {ascii(exc)}", file=sys.stderr)
+    else:
+        json_write(result_path, data)
     return data
 
 
@@ -321,7 +340,7 @@ def run(spec, mode):
     audio, waveform = decode(spec, folder)
     result = {"audio": str(audio), "waveform": str(waveform)}
     if mode != "waveform":
-        result.update(analyze(audio, folder, mode))
+        result.update(analyze(audio, folder, mode, Path(spec["path"])))
     verify_source(spec)
     evict(folder)
     return result
