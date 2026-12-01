@@ -1,165 +1,6 @@
--- DaFenQi macOS beat detection, clip markers and click-track export.
-local function unsigned(bytes, position, count)
-    local value = 0
-    for index = count - 1, 0, -1 do value = value * 256 + bytes:byte(position + index) end
-    return value
-end
-
-local function pcm_wave(file)
-    local header = file:read(12)
-    assert(header and header:sub(1, 4) == 'RIFF' and header:sub(9, 12) == 'WAVE', '无法读取音频。')
-    local rate
-    while true do
-        local chunk = file:read(8)
-        if not chunk or #chunk ~= 8 then break end
-        local name, length = chunk:sub(1, 4), unsigned(chunk, 5, 4)
-        if name == 'fmt ' then
-            local format = file:read(math.min(length, 16))
-            assert(format and #format == 16 and unsigned(format, 1, 2) == 1
-                and unsigned(format, 3, 2) == 1 and unsigned(format, 15, 2) == 16, '音频解码格式不匹配。')
-            rate = unsigned(format, 5, 4)
-            file:seek('cur', length - 16 + length % 2)
-        elseif name == 'data' then
-            assert(rate and rate > 100 and length > 0 and length % 2 == 0, '音频没有可读取的采样。')
-            return rate, length
-        else
-            file:seek('cur', length + length % 2)
-        end
-    end
-    error('音频没有可读取的采样。')
-end
-
-local function onset_envelope(file, rate, length)
-    local hop = math.floor(rate / 100)
-    local hopBytes = hop * 2
-    local envelope, peak = {}, 0
-    local low = 0
-    local lowFactor = 1 - math.exp(-2 * math.pi * 180 / rate)
-    local previousBass, previousHigh = 0, 0
-    local remaining = length
-    while remaining > 0 do
-        local size = math.min(remaining, hopBytes * 64)
-        local block = file:read(size)
-        assert(block and #block == size, '音频数据不完整。')
-        for offset = 1, size, hopBytes do
-            local last = math.min(size, offset + hopBytes - 1)
-            local bass, high = 0, 0
-            for i = offset, last, 2 do
-                local lo, hi = block:byte(i, i + 1)
-                local sample = (lo + 256 * (hi < 128 and hi or hi - 256)) / 32768
-                low = low + lowFactor * (sample - low)
-                bass = bass + low * low
-                high = high + (sample - low) ^ 2
-            end
-            local samples = (last - offset + 1) / 2
-            local bassEnergy = math.log(1 + 25 * math.sqrt(bass / samples))
-            local highEnergy = math.log(1 + 25 * math.sqrt(high / samples))
-            local onset = math.max(0, bassEnergy - previousBass) + 0.65 * math.max(0, highEnergy - previousHigh)
-            envelope[#envelope + 1] = onset
-            peak = math.max(peak, onset)
-            previousBass, previousHigh = bassEnergy, highEnergy
-        end
-        remaining = remaining - size
-    end
-    return envelope, hop / rate, peak
-end
-
-local function find_beats(file)
-    local rate, length = pcm_wave(file)
-    local envelope, step, peak = onset_envelope(file, rate, length)
-    local duration = length / (2 * rate)
-    assert(peak > 0.008 and duration >= 2, '没有检测到足够的节拍。')
-    local peaks = {}
-    for index = 1, #envelope do
-        local value = envelope[index]
-        if value >= peak * 0.10 and value > (envelope[index - 1] or -1)
-            and value >= (envelope[index + 1] or -1) then
-            local recent = peaks[#peaks]
-            if not recent or (index - recent) * step > 0.12 then
-                peaks[#peaks + 1] = index
-            elseif value > envelope[recent] then
-                peaks[#peaks] = index
-            end
-        end
-    end
-    assert(#peaks >= 3, '没有检测到足够的节拍。')
-
-    local bestScore, period = 0, nil
-    for lag = math.floor(0.30 / step), math.ceil(1.0 / step) do
-        local score = 0
-        for _, index in ipairs(peaks) do
-            local near = math.max(envelope[index + lag - 1] or 0, envelope[index + lag] or 0,
-                envelope[index + lag + 1] or 0)
-            score = score + math.min(near, peak) * math.sqrt(envelope[index])
-        end
-        score = score * (1 - 0.12 * math.abs(math.log(lag * step / 0.5)))
-        if score > bestScore then bestScore, period = score, lag end
-    end
-    assert(period and bestScore > peak ^ 1.5 * 0.4, '没有找到稳定的节拍间距。')
-    local phaseScores = {}
-    for _, frame in ipairs(peaks) do
-        for offset = -2, 2 do
-            local phase = (frame + offset - 1) % period
-            phaseScores[phase] = (phaseScores[phase] or 0) + envelope[frame] / (1 + math.abs(offset))
-        end
-    end
-    local phase = 0
-    for offset = 1, period - 1 do
-        if (phaseScores[offset] or 0) > (phaseScores[phase] or 0) then phase = offset end
-    end
-    local grid, detected = {}, {}
-    local nearest, firstAnchor, lastAnchor = {}, nil, nil
-    for _, frame in ipairs(peaks) do
-        local beat = math.floor((frame - 1 - phase) / period + 0.5)
-        if math.abs(frame - 1 - (phase + beat * period)) <= period * 0.25 then
-            if not nearest[beat] or envelope[frame] > envelope[nearest[beat]] then nearest[beat] = frame end
-            firstAnchor = firstAnchor and math.min(firstAnchor, beat) or beat
-            lastAnchor = lastAnchor and math.max(lastAnchor, beat) or beat
-        end
-    end
-    assert(firstAnchor and lastAnchor > firstAnchor, '没有找到可用的节拍位置。')
-    local count, sumX, sumY, sumXX, sumXY = 0, 0, 0, 0, 0
-    for beat, frame in pairs(nearest) do
-        local y = frame - 1
-        count, sumX, sumY = count + 1, sumX + beat, sumY + y
-        sumXX, sumXY = sumXX + beat * beat, sumXY + beat * y
-    end
-    local fitted = (count * sumXY - sumX * sumY) / (count * sumXX - sumX * sumX)
-    if fitted >= period * 0.94 and fitted <= period * 1.06 then
-        period, phase = fitted, (sumY - fitted * sumX) / count
-    end
-    for beat = firstAnchor, lastAnchor do
-        local position = (phase + beat * period) * step
-        if position >= 0 and position < duration then grid[#grid + 1] = position end
-        if nearest[beat] then detected[#detected + 1] = (nearest[beat] - 1) * step end
-    end
-    return {bpm = 60 / (period * step), grid = grid, detected = detected, duration = duration}
-end
-
+-- Convert DaVinci Resolve music beats to clip markers or export a click track.
 local function quote(path)
     return "'" .. path:gsub("'", "'\\''") .. "'"
-end
-
-local function analyze(path)
-    assert(path:sub(1, 1) == '/', '请选择本地音频文件。')
-    local command = assert(io.popen('/usr/bin/mktemp -d /tmp/dafenqi-beat.XXXXXX', 'r'), '无法创建临时目录。')
-    local folder = command:read('*l')
-    command:close()
-    assert(folder and folder:match('^/tmp/dafenqi%-beat%.[%w]+$'), '无法创建临时目录。')
-    local wav = folder .. '/decoded.wav'
-    local file
-    local ok, result = pcall(function()
-        local status = os.execute('/usr/bin/afconvert -f WAVE -d LEI16@22050 -c 1 --mix '
-            .. quote(path) .. ' ' .. quote(wav))
-        assert(status == 0 or status == true, 'macOS 无法解码此音频文件。')
-        file = assert(io.open(wav, 'rb'), '无法读取解码后的音频。')
-        return find_beats(file)
-    end)
-    if file then file:close() end
-    os.remove(wav)
-    os.remove(folder)
-    if not ok then error(result, 0) end
-    return result
 end
 
 local function little_endian(value, count)
@@ -225,73 +66,6 @@ local function file_path(media)
 end
 
 local markerColors = {'Blue', 'Cyan', 'Green', 'Yellow', 'Red', 'Pink', 'Purple', 'Fuchsia'}
-
-local function mark_audio_clips(timeline, path, beats, mode)
-    local rate = tonumber(tostring(timeline:GetSetting('timelineFrameRate')):match('^%d+%.?%d*'))
-    assert(rate and rate > 0, '无法获取时间线帧率。')
-    local locations, clips = {}, {}
-    path = path:gsub('^/Volumes/Macintosh HD/', '/')
-    for index, seconds in ipairs(beats) do
-        if mode == 0 or index % 2 == mode % 2 then
-            local frame = math.floor(seconds * rate + 0.5)
-            locations[frame] = locations[frame] or index
-        end
-    end
-    for index = 1, timeline:GetTrackCount('audio') do
-        for _, item in ipairs(timeline:GetItemListInTrack('audio', index) or {}) do
-            if file_path(item:GetMediaPoolItem()) == path then
-                clips[#clips + 1] = item
-            end
-        end
-    end
-    assert(#clips > 0, '请先把选中的音乐放到当前时间线的音轨。')
-    local added, occupied, failed, recolored = 0, 0, 0, 0
-    for _, clip in ipairs(clips) do
-        -- Clip marker frames use the source position in timeline-rate frames, including trimmed parts.
-        local sourceLength = clip:GetLeftOffset() + clip:GetDuration() + clip:GetRightOffset()
-        local existing = clip:GetMarkers() or {}
-        local pending = {}
-        for frame, beatIndex in pairs(locations) do
-            if frame >= 0 and frame < sourceLength then
-                -- SundayImage uses the original beat index even when a mode skips alternate beats.
-                local color = markerColors[beatIndex % #markerColors + 1]
-                local name, tag = 'Beat ' .. beatIndex, 'DaFenQiBeat:' .. frame
-                local previous = existing[frame]
-                local legacyColor = beatIndex % 2 == 1 and 'Blue' or 'Cyan'
-                if not previous then
-                    clip:AddMarker(frame, color, name, 'DaFenQi 自动踩点', 1, tag)
-                    pending[frame] = {color = color}
-                elseif previous.customData == tag and previous.name == name and previous.color == legacyColor then
-                    if clip:DeleteMarkerAtFrame(frame) then
-                        clip:AddMarker(frame, color, name, previous.note, previous.duration, tag)
-                        pending[frame] = {color = color, previous = previous}
-                    else
-                        failed = failed + 1
-                    end
-                else
-                    occupied = occupied + 1
-                end
-            end
-        end
-        local actual = clip:GetMarkers() or {}
-        for frame, change in pairs(pending) do
-            local marker = actual[frame]
-            if marker and marker.customData == 'DaFenQiBeat:' .. frame and marker.color == change.color then
-                if change.previous then recolored = recolored + 1 else added = added + 1 end
-            else
-                if not marker and change.previous then
-                    local previous = change.previous
-                    clip:AddMarker(frame, previous.color, previous.name, previous.note, previous.duration, previous.customData)
-                    local restored = (clip:GetMarkers() or {})[frame]
-                    assert(restored and restored.customData == previous.customData and restored.color == previous.color,
-                        string.format('第 %d 帧的旧节拍标记未能恢复。', frame))
-                end
-                failed = failed + 1
-            end
-        end
-    end
-    return added, occupied, failed, recolored
-end
 
 local function decode_native_beats(hex)
     assert(hex and #hex % 2 == 0 and hex:match('^%x+$'), '无法读取 Resolve 的音乐节拍数据。')
@@ -391,15 +165,10 @@ local function beats_in_archive(xml, track, path, start, duration, sourceStart)
     local timemap = xml_value(matched, 'MediaTimemapBA')
     assert(timemap and #timemap == 18 and timemap:sub(1, 2) == '02',
         '暂时无法核对该音乐片段的拍点位置，请使用原速源音频。')
-    local beats = decode_native_beats(xml_value(matched, 'FieldsBlob'))
-    assert(#beats > 0, '请先右键所选音乐片段，选择「显示音乐节拍」，等待分析完成。')
-    return beats
+    return decode_native_beats(xml_value(matched, 'FieldsBlob'))
 end
 
-local function selected_native_beats(app, timeline)
-    local version = app:GetVersionString()
-    assert(type(version) == 'string' and version:match('^21%.2%.'),
-        '内置拍点转换目前支持 Resolve Studio 21.2。')
+local function selected_audio_clip(timeline)
     local target, track
     for _, clip in ipairs(timeline:GetSelectedClips() or {}) do
         local location = clip:GetTrackTypeAndIndex()
@@ -408,7 +177,16 @@ local function selected_native_beats(app, timeline)
             target, track = clip, tonumber(location[2])
         end
     end
-    assert(target and track, '请先在剪辑页选中已显示音乐节拍的音频片段。')
+    return target, track
+end
+
+local function selected_native_target(app, timeline)
+    assert(app:GetCurrentPage() == 'edit', '请在剪辑页选中音乐片段。')
+    local version = app:GetVersionString()
+    assert(app:IsStudio() and type(version) == 'string' and version:match('^21%.2%.'),
+        '内置拍点转换目前支持 Resolve Studio 21.2。')
+    local target, track = selected_audio_clip(timeline)
+    assert(target and track, '请先在剪辑页选中一个音乐片段。')
     local path = file_path(target:GetMediaPoolItem())
     assert(path, '无法找到所选音乐的源文件。')
     local start, duration, left = target:GetStart(), target:GetDuration(), target:GetLeftOffset()
@@ -418,6 +196,26 @@ local function selected_native_beats(app, timeline)
         '暂时无法核对该片段的源帧范围，请使用原速音乐片段。')
     local fps = tonumber(tostring(timeline:GetSetting('timelineFrameRate')):match('^%d+%.?%d*'))
     assert(fps and fps > 0, '无法获取时间线帧率。')
+    return {timelineID = assert(timeline:GetUniqueId()), clipID = assert(target:GetUniqueId()),
+        track = track, path = path, start = start, duration = duration, left = left,
+        sourceStart = sourceStart, fps = fps}
+end
+
+local function check_native_target(timeline, target)
+    assert(timeline and timeline:GetUniqueId() == target.timelineID,
+        '已切换时间线。请在当前时间线重新转换。')
+    local clip, track = selected_audio_clip(timeline)
+    assert(clip and clip:GetUniqueId() == target.clipID and track == target.track,
+        '已更改选中的音乐片段，请重新转换。')
+    assert(clip:GetStart() == target.start and clip:GetDuration() == target.duration and
+        clip:GetLeftOffset() == target.left and clip:GetSourceStartFrame() == target.sourceStart and
+        clip:GetSourceEndFrame() == target.sourceStart + target.duration and
+        file_path(clip:GetMediaPoolItem()) == target.path,
+        '音乐片段的素材或位置已改变，请重新转换。')
+    return clip
+end
+
+local function read_native_beats(app, timeline, target)
     local tmp = os.tmpname()
     local file = tmp .. '.drt'
     local ok, beats = pcall(function()
@@ -426,14 +224,12 @@ local function selected_native_beats(app, timeline)
         local xml = pipe:read('*a')
         pipe:close()
         assert(xml and xml ~= '', '无法读取 Resolve 时间线内容。')
-        return beats_in_archive(xml, track, path, start, duration, sourceStart)
+        return beats_in_archive(xml, target.track, target.path, target.start, target.duration, target.sourceStart)
     end)
     os.remove(tmp)
     os.remove(file)
     if not ok then error(beats, 0) end
-    assert(target:GetStart() == start and target:GetDuration() == duration and target:GetLeftOffset() == left,
-        '所选片段在读取期间发生改变，请重试。')
-    return target, beats, fps, left, duration
+    return beats
 end
 
 local function apply_native_markers(clip, beats, fps, left, duration, mode)
@@ -515,8 +311,8 @@ local function apply_native_markers(clip, beats, fps, left, duration, mode)
 end
 
 if (...) == 'DaFenQiCore' then
-    return {analyze = analyze, mark_audio_clips = mark_audio_clips, write_click_track = write_click_track,
-        beats_in_archive = beats_in_archive, apply_native_markers = apply_native_markers}
+    return {write_click_track = write_click_track, beats_in_archive = beats_in_archive,
+        apply_native_markers = apply_native_markers}
 end
 
 local function load_window_position(path, geometry)
@@ -578,7 +374,6 @@ local function main()
         QDialog, QMainWindow { background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
             stop:0 #2b3c57, stop:0.55 #222a3a, stop:1 #171c28); }
         QLabel { background: transparent; border: none; }
-        QLineEdit { background: transparent; border: none; padding: 0; }
         QPushButton, QComboBox { background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
             stop:0 #394860, stop:1 #2a3549); color: #edf3ff; border: 1px solid #4b5d79;
             border-radius: 10px; padding: 6px 12px; min-height: 18px; }
@@ -594,7 +389,6 @@ local function main()
         QComboBox QAbstractItemView::item { min-height: 24px; padding: 3px 7px; }
         QComboBox QAbstractItemView::item:hover { background: #344664; }
         QComboBox QAbstractItemView::item:selected { background: #395b94; color: #ffffff; }
-        QCheckBox { color: #c5d4e9; spacing: 6px; }
     ]]):gsub('@ARROW@', function() return iconUrl end)
     local primary = [[
         QPushButton { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #5188e9, stop:1 #325fc1);
@@ -606,28 +400,18 @@ local function main()
     local home = os.getenv('HOME')
     local prefsDir = home and home .. '/Library/Application Support/DaFenQi'
     local positionPath = prefsDir and prefsDir .. '/window-position-auto-beat.txt'
-    local geometry = load_window_position(positionPath, {184, 160, 650, 380})
+    local geometry = load_window_position(positionPath, {184, 160, 650, 290})
     local dispatcher = bmd.UIDispatcher(ui)
     local window = dispatcher:AddWindow({ID = id, WindowTitle = '自动踩点', StyleSheet = stylesheet,
-        Geometry = geometry, MinimumSize = {490, 355}}, ui:VGroup({Spacing = 10}, {
+        Geometry = geometry, MinimumSize = {490, 285}}, ui:VGroup({Spacing = 10}, {
         ui:Label{Text = '自动踩点', StyleSheet = 'font-size: 22px; font-weight: bold;', Weight = 0},
         ui:Label{Text = '沿用达芬奇检测的拍点，在所选音乐片段上写入标记。', StyleSheet = 'color: #afbed5;',
             Weight = 0, WordWrap = true},
         ui:HGroup({Weight = 0, Spacing = 8}, {
-            ui:Label{Text = '节拍来源', MinimumSize = {64, 0}, Weight = 0},
-            ui:ComboBox{ID = 'Source'},
-        }),
-        ui:HGroup({ID = 'FileRow', Weight = 0, Spacing = 8}, {
-            ui:Label{Text = '音乐文件', MinimumSize = {64, 0}, Weight = 0},
-            ui:LineEdit{ID = 'File', PlaceholderText = '请选择音乐文件', ReadOnly = true},
-            ui:Button{ID = 'Choose', Text = '选择文件', Weight = 0},
-        }),
-        ui:HGroup({Weight = 0, Spacing = 8}, {
             ui:Label{Text = '输出方式', MinimumSize = {64, 0}, Weight = 0},
             ui:ComboBox{ID = 'Mode'},
         }),
-        ui:CheckBox{ID = 'Regular', Text = '保持固定节拍间距', Checked = true, Weight = 0},
-        ui:Label{ID = 'Status', Text = '选择要分析的音乐文件。', TextFormat = 'PlainText',
+        ui:Label{ID = 'Status', TextFormat = 'PlainText',
             MinimumSize = {0, 46}, WordWrap = true, Weight = 0,
             StyleSheet = 'QLabel {background: #27344a; color: #cad8ef; border: 1px solid #4b607f;'
                 .. 'border-radius: 10px; padding: 6px 8px;}'},
@@ -635,53 +419,28 @@ local function main()
         ui:HGroup({Weight = 0, Spacing = 8}, {
             ui:Button{ID = 'Close', Text = '关闭', Weight = 0},
             ui:HGap{0, 1},
-            ui:Button{ID = 'Create', Text = '给音乐片段打点', StyleSheet = primary, Enabled = false, Weight = 0},
+            ui:Button{ID = 'Create', Text = '转为片段标记', StyleSheet = primary, Weight = 0},
         }),
     }))
+    window:SetAttribute('WA_QuitOnClose', false)
+    local timer = ui:Timer{ID = id .. arrowPath:match('[^/]+$'):gsub('[^%w]', ''),
+        Interval = 2500, SingleShot = true}
     local items = window:GetItems()
-    items.Source:AddItem('达芬奇内置节拍')
-    items.Source:AddItem('插件分析音乐文件')
     for _, mode in ipairs({'全部节拍', '节拍Ⅰ', '节拍Ⅱ', '导出节拍音频'}) do items.Mode:AddItem(mode) end
-    local file, analysis
+    local nativeJob
 
-    local function native_source()
-        return items.Source.CurrentIndex ~= 1
+    local function error_text(message)
+        return (tostring(message):gsub('^[^\n]-%.lua:%d+:%s*', ''))
     end
 
     local function update_actions()
-        local native = native_source()
-        local export = items.Mode.CurrentIndex == 3
-        items.FileRow.Visible = not native
-        items.Regular.Visible = not native
-        items.Create.Text = export and '导出 WAV' or (native and '转为片段标记' or '给音乐片段打点')
-        items.Create.Enabled = native or analysis ~= nil
+        items.Mode.Enabled = not nativeJob
+        items.Create.Text = nativeJob and '取消等待' or
+            (items.Mode.CurrentIndex == 3 and '导出 WAV' or '转为片段标记')
     end
 
-    local function source_changed()
-        update_actions()
-        items.Status.Text = native_source()
-            and '在剪辑页右键音乐片段，选择「显示音乐节拍」，然后选中片段。转换会替换片段范围内由插件生成的旧标记。'
-            or '选择要分析的音乐文件。'
-    end
-
-    local function choose()
-        local path = fusion:RequestFile('', '', {FReqS_Title = '选择音乐文件'})
-        if type(path) ~= 'string' or path == '' then return end
-        file, analysis = path, nil
-        items.File.Text = path:match('[^/]+$') or path
-        items.File.ToolTip = path
-        items.Status.Text = '正在检测节拍…'
-        items.Choose.Enabled = false
-        update_actions()
-        local ok, result = pcall(analyze, file)
-        if ok then
-            analysis = result
-            items.Status.Text = string.format('检测到 %d 个节拍 · %.1f BPM', #result.detected, result.bpm)
-        else
-            items.Status.Text = '检测失败 · ' .. tostring(result)
-        end
-        items.Choose.Enabled = true
-        update_actions()
+    local function show_hint()
+        items.Status.Text = '在剪辑页选中音乐片段，再点击转换。'
     end
 
     local function export_wav(beats, duration)
@@ -694,56 +453,77 @@ local function main()
         return '已导出节拍音频 · ' .. path
     end
 
-    local function create()
-        local native = native_source()
-        if not native and not analysis then return end
-        items.Create.Enabled = false
-        items.Status.Text = native and '正在读取达芬奇节拍…' or '正在写入节拍…'
-        items.Status:Repaint()
-        local ok, message = pcall(function()
-            local mode = items.Mode.CurrentIndex
-            if not native and mode == 3 then
-                return export_wav(items.Regular.Checked and analysis.grid or analysis.detected, analysis.duration)
-            end
-            local project = manager:GetCurrentProject()
-            local timeline = project and project:GetCurrentTimeline()
-            assert(timeline, '请打开一条时间线。')
-            if native then
-                assert(app:GetCurrentPage() == 'edit', '请在剪辑页选中音乐片段。')
-                local clip, beats, fps, left, duration = selected_native_beats(app, timeline)
-                if mode == 3 then
-                    local audible = {}
-                    for _, beat in ipairs(beats) do
-                        local relative = beat - left / fps
-                        if relative >= 0 and relative < duration / fps then audible[#audible + 1] = relative end
-                    end
-                    assert(#audible > 0, '片段当前显示的范围里没有拍点。')
-                    return export_wav(audible, duration / fps)
-                end
-                local count, replaced, preserved = apply_native_markers(clip, beats, fps, left, duration, mode)
-                local status = string.format('已保留或写入 %d 个达芬奇节拍标记 · 替换了 %d 个旧标记', count, replaced)
-                if preserved > 0 then status = status .. string.format(' · 保留 %d 个原有标记', preserved) end
-                return status
-            end
-            local beats = items.Regular.Checked and analysis.grid or analysis.detected
-            if app:GetCurrentPage() ~= 'edit' then app:OpenPage('edit') end
-            local count, skipped, failed, recolored =
-                mark_audio_clips(timeline, file, beats, mode)
-            if count == 0 and skipped == 0 and failed == 0 and recolored == 0 then
-                return '音乐片段没有可添加的节拍。'
-            end
-            local message = string.format('音乐片段已添加 %d 个标记 · 跳过 %d 个已有标记', count, skipped)
-            if recolored > 0 then message = message .. string.format(' · 更新 %d 个旧标记的颜色', recolored) end
-            if failed > 0 then message = message .. string.format(' · %d 个未写入', failed) end
-            return message
-        end)
-        if not ok then items.Status.Text = '操作失败 · ' .. tostring(message)
-        elseif message then items.Status.Text = message
-        else source_changed() end
+    local function current_timeline()
+        local project = manager:GetCurrentProject()
+        return project and project:GetCurrentTimeline()
+    end
+
+    local function finish_native(message)
+        timer:Stop()
+        nativeJob = nil
         update_actions()
+        if message then items.Status.Text = message else show_hint() end
+    end
+
+    local function write_native(job, clip, beats)
+        local fps, left, duration = job.target.fps, job.target.left, job.target.duration
+        if job.mode == 3 then
+            local audible = {}
+            for _, beat in ipairs(beats) do
+                local relative = beat - left / fps
+                if relative >= 0 and relative < duration / fps then audible[#audible + 1] = relative end
+            end
+            assert(#audible > 0, '片段当前显示的范围里没有拍点。')
+            return export_wav(audible, duration / fps)
+        end
+        local count, replaced, preserved = apply_native_markers(clip, beats, fps, left, duration, job.mode)
+        local status = string.format('已保留或写入 %d 个达芬奇节拍标记 · 替换了 %d 个旧标记', count, replaced)
+        if preserved > 0 then status = status .. string.format(' · 保留 %d 个原有标记', preserved) end
+        return status
+    end
+
+    local function check_for_beats()
+        local job = nativeJob
+        if not job then return end
+        if os.time() >= job.deadline then
+            finish_native('等待超时。达芬奇分析完成后，可以再点击按钮转换。')
+            return
+        end
+        local ok, ready, message = pcall(function()
+            assert(app:GetCurrentPage() == 'edit', '已离开剪辑页，请回到剪辑页重新转换。')
+            local timeline = current_timeline()
+            check_native_target(timeline, job.target)
+            local beats = read_native_beats(app, timeline, job.target)
+            if #beats == 0 then return false end
+            local clip = check_native_target(current_timeline(), job.target)
+            return true, write_native(job, clip, beats)
+        end)
+        if not ok then
+            finish_native('操作失败 · ' .. error_text(ready))
+        elseif ready then
+            finish_native(message)
+        else
+            items.Status.Text = '正在等待达芬奇拍点。在剪辑页右键同一个音乐片段，选择「显示音乐节拍」。分析完成后会自动继续。'
+            timer:Start()
+        end
+    end
+
+    local function create()
+        if nativeJob then finish_native('已取消等待。'); return end
+        local ok, target = pcall(function()
+            return selected_native_target(app, assert(current_timeline(), '请打开一条时间线。'))
+        end)
+        if not ok then items.Status.Text = '操作失败 · ' .. error_text(target); return end
+        nativeJob = {target = target, mode = items.Mode.CurrentIndex, deadline = os.time() + 90}
+        update_actions()
+        items.Status.Text = '正在读取达芬奇节拍…'
+        items.Status:Repaint()
+        check_for_beats()
     end
 
     local function close()
+        timer:Stop()
+        nativeJob = nil
         local ok, message = pcall(function()
             save_window_position(prefsDir, positionPath, window.Geometry)
         end)
@@ -752,14 +532,18 @@ local function main()
     end
     window.On[id].Close = close
     window.On.Close.Clicked = close
-    window.On.Choose.Clicked = choose
     window.On.Create.Clicked = create
     window.On.Mode.CurrentIndexChanged = update_actions
-    window.On.Source.CurrentIndexChanged = source_changed
-    source_changed()
+    dispatcher.On.Timeout = function(event)
+        if event.who == timer.ID then check_for_beats() end
+    end
+    show_hint()
     window:Show()
-    dispatcher:RunLoop()
+    local ok, message = pcall(function() dispatcher:RunLoop() end)
+    timer:Stop()
+    dispatcher.On.Timeout = nil
     window:Hide()
+    if not ok then error(message, 0) end
 end
 
 local ok, message = pcall(main)
