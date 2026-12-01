@@ -167,14 +167,10 @@ if [[ "$operation" == install ]]; then
     mkdir "$stage_dir" "$saved_dir" || fail '无法创建安装与备份目录。'
     for name in "${install_files[@]}"; do
         payload="$bundle_dir/scripts/$name"
-        mode=644
-        if [[ "$name" == .dafenqi-beat-ui ]]; then
-            mode=755
-        fi
-        if cmp -s "$payload" "$scripts_dir/$name" && [[ "$mode" != 755 || -x "$scripts_dir/$name" ]]; then
+        if cmp -s "$payload" "$scripts_dir/$name"; then
             continue
         fi
-        cp "$payload" "$stage_dir/$name" && chmod "$mode" "$stage_dir/$name" && cmp -s "$payload" "$stage_dir/$name" ||
+        cp "$payload" "$stage_dir/$name" && chmod 644 "$stage_dir/$name" && cmp -s "$payload" "$stage_dir/$name" ||
             fail "无法复制或校验 ${name}。"
         planned+=("$name")
     done
