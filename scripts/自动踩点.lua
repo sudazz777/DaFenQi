@@ -94,7 +94,7 @@ local function decode_native_beats(hex)
         assert(blob:byte(9) == 128, '无法识别 Resolve 的节拍压缩格式。')
     end
 
-    local pos, beats = 1, {}
+    local pos, beats, shown = 1, {}, false
     local function varint()
         local number, scale = 0, 1
         for _ = 1, 10 do
@@ -111,7 +111,8 @@ local function decode_native_beats(hex)
         local key = varint()
         local field, wire = math.floor(key / 8), key % 8
         if wire == 0 then
-            varint()
+            local flag = varint()
+            if field == 21 then shown = flag == 1 end
         elseif wire == 2 then
             local length = varint()
             pos = pos + length
@@ -132,7 +133,7 @@ local function decode_native_beats(hex)
         end
         assert(pos <= #data + 1, 'Resolve 节拍数据不完整。')
     end
-    return beats
+    return beats, shown
 end
 
 local function xml_value(xml, tag)
@@ -191,14 +192,21 @@ local function selected_native_target(app, timeline)
     assert(path, '无法找到所选音乐的源文件。')
     local start, duration, left = target:GetStart(), target:GetDuration(), target:GetLeftOffset()
     local sourceStart, sourceEnd = target:GetSourceStartFrame(), target:GetSourceEndFrame()
-    assert(type(sourceStart) == 'number' and type(sourceEnd) == 'number' and
-        sourceEnd - sourceStart == duration and left == sourceStart,
-        '暂时无法核对该片段的源帧范围，请使用原速音乐片段。')
     local fps = tonumber(tostring(timeline:GetSetting('timelineFrameRate')):match('^%d+%.?%d*'))
     assert(fps and fps > 0, '无法获取时间线帧率。')
+    assert(type(sourceStart) == 'number' and type(sourceEnd) == 'number' and left == sourceStart,
+        '暂时无法核对该片段的源帧范围，请使用原速音乐片段。')
+    local span = sourceEnd - sourceStart
+    if span == duration - 1 then
+        -- Some untrimmed audio clips report the last included frame.
+        local startTime, endTime = target:GetSourceStartTime(), target:GetSourceEndTime()
+        if type(startTime) == 'number' and type(endTime) == 'number' and
+            math.abs((endTime - startTime) * fps - duration) < 0.25 then span = duration end
+    end
+    assert(span == duration, '暂时无法核对该片段的源帧范围，请使用原速音乐片段。')
     return {timelineID = assert(timeline:GetUniqueId()), clipID = assert(target:GetUniqueId()),
         track = track, path = path, start = start, duration = duration, left = left,
-        sourceStart = sourceStart, fps = fps}
+        sourceStart = sourceStart, sourceEnd = sourceEnd, fps = fps}
 end
 
 local function check_native_target(timeline, target)
@@ -209,7 +217,7 @@ local function check_native_target(timeline, target)
         '已更改选中的音乐片段，请重新转换。')
     assert(clip:GetStart() == target.start and clip:GetDuration() == target.duration and
         clip:GetLeftOffset() == target.left and clip:GetSourceStartFrame() == target.sourceStart and
-        clip:GetSourceEndFrame() == target.sourceStart + target.duration and
+        clip:GetSourceEndFrame() == target.sourceEnd and
         file_path(clip:GetMediaPoolItem()) == target.path,
         '音乐片段的素材或位置已改变，请重新转换。')
     return clip
@@ -218,7 +226,7 @@ end
 local function read_native_beats(app, timeline, target)
     local tmp = os.tmpname()
     local file = tmp .. '.drt'
-    local ok, beats = pcall(function()
+    local ok, beats, shown = pcall(function()
         assert(timeline:Export(file, app.EXPORT_DRT, app.EXPORT_NONE), '无法读取 Resolve 时间线归档。')
         local pipe = assert(io.popen('/usr/bin/unzip -p ' .. quote(file) .. " 'SeqContainer/*.xml'", 'r'))
         local xml = pipe:read('*a')
@@ -229,7 +237,7 @@ local function read_native_beats(app, timeline, target)
     os.remove(tmp)
     os.remove(file)
     if not ok then error(beats, 0) end
-    return beats
+    return beats, shown
 end
 
 local function apply_native_markers(clip, beats, fps, left, duration, mode)
@@ -346,6 +354,38 @@ local function save_window_position(directory, path, geometry)
 end
 
 local arrowPath
+local scriptPath = debug.getinfo(1, 'S').source:match('^@(.+)/[^/]+$')
+local menuError = {
+    helper = '请重新安装自动踩点，补齐界面辅助程序。',
+    accessibility = '请在 macOS「隐私与安全性 → 辅助功能」允许界面操作，然后重试。',
+    ['screen-permission'] = '请在 macOS「隐私与安全性 → 屏幕与系统音频录制」允许读取达芬奇窗口，然后重试。',
+    focus = '操作时达芬奇已离开前台，请在达芬奇窗口内重试。',
+    occluded = '界面遮住了音乐片段，请移动插件窗口，让选中的音乐露出来。',
+    window = '没有识别到当前剪辑时间线。请显示时间线标签栏后重试。',
+    capture = '未能读取达芬奇窗口。请检查屏幕录制权限后重试。',
+    clip = '未能定位选中的音乐片段。请让片段显示在时间线上，必要时放大后重试。',
+    ['menu-open'] = '达芬奇已有菜单打开，请关闭菜单后重试。',
+    menu = '未找到该片段的「显示音乐节拍」命令。',
+    ['menu-changed'] = '操作时达芬奇菜单已关闭或改变。',
+    ['menu-state'] = '无法核对「显示音乐节拍」的勾选状态。',
+    ['menu-action'] = '达芬奇没有执行拍点显示命令。',
+    ['menu-timeout'] = '定位片段或操作菜单超时，请保持达芬奇在前台重试。',
+}
+
+local function run_menu_helper(action, ...)
+    local path = scriptPath and scriptPath .. '/.dafenqi-beat-ui'
+    local file = path and io.open(path, 'rb')
+    if not file then return 'helper' end
+    file:close()
+    local args = {quote(path), quote(action)}
+    for _, value in ipairs({...}) do args[#args + 1] = quote(value) end
+    local pipe = io.popen(table.concat(args, ' ') .. ' 2>/dev/null', 'r')
+    if not pipe then return 'helper' end
+    local result = pipe:read('*l')
+    pipe:close()
+    return result or 'helper'
+end
+
 local function main()
     local app = rawget(_G, 'resolve') or bmd.scriptapp('Resolve')
     local manager = assert(app:GetProjectManager(), '无法连接 Resolve。')
@@ -458,6 +498,41 @@ local function main()
         return project and project:GetCurrentTimeline()
     end
 
+    local function change_beat_display(job, action)
+        local function verify()
+            assert(app:GetCurrentPage() == 'edit', '已离开剪辑页，请重新转换。')
+            local project = manager:GetCurrentProject()
+            local timeline = project and project:GetCurrentTimeline()
+            local clip = check_native_target(timeline, job.target)
+            local selection = timeline:GetSelectedClips() or {}
+            assert(#selection == 1, '要自动操作原生拍点，请只选中这一段音乐。')
+            return project:GetName(), timeline:GetName(), clip:GetName()
+        end
+        local projectName, timelineName, clipName = verify()
+        local panelHidden = false
+        local ok, message = pcall(function()
+            local result = run_menu_helper('open', projectName, timelineName, clipName)
+            if result == 'occluded' or result == 'clip' then
+                window:Hide()
+                panelHidden = true
+                result = run_menu_helper('open', projectName, timelineName, clipName)
+            end
+            local id, x, y, oldX, oldY = result:match(
+                '^menu (%d+) ([%d%.%-]+) ([%d%.%-]+) ([%d%.%-]+) ([%d%.%-]+)$')
+            assert(id and tonumber(x) and tonumber(y) and tonumber(oldX) and tonumber(oldY),
+                menuError[result] or '无法打开所选音乐片段的拍点菜单。')
+            local same, reason = pcall(verify)
+            if not same then
+                run_menu_helper('dismiss', id, x, y, oldX, oldY)
+                error(reason, 0)
+            end
+            result = run_menu_helper(action, id, x, y, oldX, oldY)
+            assert(result == 'ok', menuError[result] or '执行拍点菜单命令失败。')
+        end)
+        if panelHidden then window:Show() end
+        if not ok then error(message, 0) end
+    end
+
     local function finish_native(message)
         timer:Stop()
         nativeJob = nil
@@ -486,24 +561,47 @@ local function main()
         local job = nativeJob
         if not job then return end
         if os.time() >= job.deadline then
-            finish_native('等待超时。达芬奇分析完成后，可以再点击按钮转换。')
+            finish_native('读取拍点超时。分析完成后可再次点击转换。')
             return
         end
         local ok, ready, message = pcall(function()
             assert(app:GetCurrentPage() == 'edit', '已离开剪辑页，请回到剪辑页重新转换。')
             local timeline = current_timeline()
             check_native_target(timeline, job.target)
-            local beats = read_native_beats(app, timeline, job.target)
-            if #beats == 0 then return false end
+            local beats, shown = read_native_beats(app, timeline, job.target)
+            if #beats == 0 then
+                if not shown and not job.requested then
+                    change_beat_display(job, 'show')
+                    job.requested = true
+                end
+                return false
+            end
             local clip = check_native_target(current_timeline(), job.target)
-            return true, write_native(job, clip, beats)
+            local message = write_native(job, clip, beats)
+            if message and shown and (job.mode ~= 3 or job.requested) then
+                items.Status.Text = '拍点已处理，正在关闭达芬奇白线…'
+                items.Status:Repaint()
+                local hidden, reason = pcall(function()
+                    change_beat_display(job, 'hide')
+                    local current = current_timeline()
+                    check_native_target(current, job.target)
+                    local _, stillShown = read_native_beats(app, current, job.target)
+                    assert(not stillShown, '达芬奇仍在显示白线。')
+                end)
+                if hidden then
+                    message = message .. ' · 已隐藏原生白线'
+                else
+                    message = message .. '。未自动隐藏白线。' .. error_text(reason)
+                end
+            end
+            return true, message
         end)
         if not ok then
             finish_native('操作失败 · ' .. error_text(ready))
         elseif ready then
             finish_native(message)
         else
-            items.Status.Text = '正在等待达芬奇拍点。在剪辑页右键同一个音乐片段，选择「显示音乐节拍」。分析完成后会自动继续。'
+            items.Status.Text = '达芬奇正在分析音乐。拍点生成后会自动继续。'
             timer:Start()
         end
     end
