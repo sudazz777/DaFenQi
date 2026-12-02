@@ -17,7 +17,7 @@ local function frame_formatter(timeline)
     offset = offset - drop * (startMinute - math.floor(startMinute / 10)) - start
     local tenMinutes = fps * 600 - 9 * drop
     return function(frame)
-        local position = math.floor(frame + offset) % (144 * tenMinutes)
+        local position = math.floor(frame + offset)
         if drop > 0 then
             local skipped = math.max(0, math.floor((position % tenMinutes - drop) / (60 * fps - drop)))
             position = position + drop * (9 * math.floor(position / tenMinutes) + skipped)

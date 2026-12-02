@@ -1,10 +1,13 @@
 {
   "id": "optimized-media",
   "name": "优化媒体检测",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "entry": "优化媒体检测.lua",
   "package": "DaFenQi-macOS.zip",
   "runtime": "host-lua",
   "install": "一键安装.command",
-  "uninstall": "一键卸载.command"
+  "uninstall": "一键卸载.command",
+  "previousEntryVersions": {
+    "596c95ae5f210d16f30e13f98c990cc559cc4eacddc5952a33c405973076818a": "1.0.0"
+  }
 }

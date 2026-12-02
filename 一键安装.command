@@ -33,7 +33,7 @@ fi
 
 task_dir="$(cd -- "$(dirname -- "$0")" && pwd)"
 source_path="$task_dir/scripts/优化媒体检测.lua"
-if [[ ! -f "$source_path" ]]; then source_path="$task_dir/plugins/optimized-media/优化媒体检测.lua"; fi
+if [[ ! -f "$source_path" ]]; then source_path="$task_dir/plugins/优化媒体检测/优化媒体检测.lua"; fi
 scripts_dir="$HOME/Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion/Scripts/Utility"
 target_path="$scripts_dir/优化媒体检测.lua"
 
@@ -78,7 +78,7 @@ if [[ -f "$legacy_path" && ! -L "$legacy_path" ]]; then
 旧英文入口备份：$legacy_backup"
 fi
 
-show_message 'DaFenQi 安装完成' "$result
+printf '%s\n' "$result
 
 重启 DaVinci Resolve Studio，打开项目，选择：
 工作区 → 脚本 → Utility → 优化媒体检测

@@ -4,12 +4,22 @@ import Foundation
 
 struct Plugin: Codable, Identifiable, Sendable {
     let id, name, version, entry, package, runtime, install, uninstall, sha256, entrySha256: String
+    let packageBytes, firstInstallBytes, estimatedInstalledBytes: Int64?
+    let supersededVersions: [String]?
+    let previousEntryVersions: [String: String]?
+
+    func isUpdate(from installed: String) -> Bool {
+        if installed == version { return false }
+        return supersededVersions?.contains(installed) == true ||
+            installed.compare(version, options: .numeric) == .orderedAscending
+    }
 
     func validates() -> Bool {
         id.range(of: #"^[a-z0-9-]+$"#, options: .regularExpression) != nil &&
         package.range(of: #"^[A-Za-z0-9-]+[.]zip$"#, options: .regularExpression) != nil &&
         version.range(of: #"^[0-9]+[.][0-9]+[.][0-9]+$"#, options: .regularExpression) != nil &&
         !name.isEmpty && harmless(entry) && harmless(install) && harmless(uninstall) &&
+        [packageBytes, firstInstallBytes, estimatedInstalledBytes].compactMap { $0 }.allSatisfy { $0 > 0 } &&
         sha256.range(of: #"^[0-9a-f]{64}$"#, options: .regularExpression) != nil &&
         entrySha256.range(of: #"^[0-9a-f]{64}$"#, options: .regularExpression) != nil
     }
@@ -32,6 +42,21 @@ struct PluginIndex: Decodable {
     }
 }
 
+struct ManagerRelease: Decodable {
+    let schema, build: Int
+    let version, sha256: String
+    static let downloadURL = URL(string: "https://github.com/sudazz777/DaFenQi/raw/refs/heads/main/dist/dafenqi-plugin-manager.dmg")!
+
+    init(bytes: Data) throws {
+        self = try JSONDecoder().decode(Self.self, from: bytes)
+        guard schema == 1, build > 0,
+              version.range(of: #"^[0-9]+[.][0-9]+[.][0-9]+$"#, options: .regularExpression) != nil,
+              sha256.range(of: #"^[0-9a-f]{64}$"#, options: .regularExpression) != nil else {
+            throw ManagerError("软件版本信息无法验证。")
+        }
+    }
+}
+
 struct ManagerError: LocalizedError, Sendable {
     let text: String
     init(_ text: String) { self.text = text }
@@ -39,27 +64,104 @@ struct ManagerError: LocalizedError, Sendable {
 }
 
 struct InstallProgress: Equatable, Sendable {
-    var label: String
-    var fraction: Double? = nil
+    struct Download: Equatable, Sendable {
+        var label: String
+        var fraction: Double? = nil
+    }
+
+    private(set) var label: String
+    private(set) var fraction: Double
+    private(set) var download: Download?
+    private var downloadRange: ClosedRange<Double>?
+    private var dependencies: Set<String> = []
+    private var downloaded: Set<String> = []
+
+    init(label: String, fraction: Double = 0) {
+        self.label = label
+        self.fraction = fraction
+    }
+
+    mutating func stage(_ label: String, at fraction: Double) {
+        self.label = label
+        self.fraction = max(self.fraction, fraction)
+        download = nil
+        downloadRange = nil
+    }
 
     mutating func read(_ line: String) -> Bool {
         let previous = self
+        let line = line.trimmingCharacters(in: .whitespaces)
         if line.hasPrefix("正在下载或续传 ") {
-            label = line
-            fraction = nil
-        } else if label.hasPrefix("正在下载或续传 "),
-                  let match = line.range(of: #"[0-9]{1,3}([.,][0-9]+)?\s*%"#, options: .regularExpression),
+            let file = line.dropFirst("正在下载或续传 ".count).trimmingCharacters(in: CharacterSet(charactersIn: "…"))
+            switch file {
+            case "uv.whl":
+                downloadRange = 0.10...0.15
+                download = Download(label: "安装工具")
+            case "final0.ckpt":
+                downloadRange = 0.45...0.59
+                download = Download(label: "节拍识别模型")
+            case "pytorch_model.bin":
+                downloadRange = 0.67...0.96
+                download = Download(label: "音乐标签模型")
+            default:
+                downloadRange = nil
+                download = Download(label: "模型配置 · \(file)")
+            }
+            if let start = downloadRange?.lowerBound { fraction = max(fraction, start) }
+        } else if download != nil, line.first == "#",
+                  let match = line.range(of: #"[0-9]{1,3}([.,][0-9]+)?\s*%$"#, options: .regularExpression),
                   let percent = Double(line[match].dropLast().trimmingCharacters(in: .whitespaces)
                     .replacingOccurrences(of: ",", with: ".")), (0...100).contains(percent) {
-            fraction = percent / 100
+            download?.fraction = percent / 100
+            if let range = downloadRange {
+                fraction = max(fraction, range.lowerBound + (range.upperBound - range.lowerBound) * percent / 100)
+            }
         } else if line.hasPrefix("准备独立 Python") {
-            self = InstallProgress(label: "配置 Python 环境")
+            stage("准备 Python 环境", at: 0.09)
+        } else if line.hasPrefix("正在安装 Python") {
+            stage("安装 Python", at: 0.16)
+        } else if line.hasPrefix("正在创建虚拟环境") {
+            stage("配置 Python 环境", at: 0.22)
+        } else if line.hasPrefix("正在安装运行依赖") {
+            stage("安装运行依赖", at: 0.25)
+        } else if line.hasPrefix("Downloading cpython-") {
+            stage("安装 Python", at: 0.16)
+            download = Download(label: "Python 运行环境")
+        } else if line.hasPrefix("Installed Python ") {
+            stage("配置 Python 环境", at: 0.22)
+        } else if line.hasPrefix("Downloading ") || line.hasPrefix("Downloaded ") {
+            if line.contains("cpython-") {
+                download = nil
+            } else if label == "安装运行依赖", let name = line.split(separator: " ").dropFirst().first {
+                if line.hasPrefix("Downloaded ") {
+                    downloaded.insert(String(name))
+                } else {
+                    dependencies.insert(String(name))
+                }
+                let total = dependencies.union(downloaded).count
+                let completed = Double(downloaded.count) / Double(total)
+                download = Download(label: "运行依赖 · \(downloaded.count)/\(total) 项",
+                                    fraction: downloaded.isEmpty ? nil : completed)
+                fraction = max(fraction, 0.25 + 0.17 * completed)
+            }
+        } else if label == "安装运行依赖",
+                  line.hasPrefix("Prepared ") || line.hasPrefix("Installed ") || line.hasPrefix("Audited ") {
+            stage("核对运行依赖", at: 0.43)
         } else if line.hasPrefix("校验本地模型") {
-            self = InstallProgress(label: "校验节拍模型")
-        } else if line.hasPrefix("准备音乐标签模型") {
-            self = InstallProgress(label: "校验音乐标签模型")
+            stage("检查节拍模型", at: 0.45)
+        } else if line.hasPrefix("正在验证运行环境") {
+            stage("验证运行环境并写入脚本", at: 0.60)
         } else if line.hasPrefix("已核对脚本入口") {
-            self = InstallProgress(label: "已核对达芬奇脚本入口")
+            stage("已写入达芬奇脚本入口", at: 0.65)
+        } else if line.hasPrefix("准备音乐标签模型") {
+            stage("检查音乐标签模型", at: 0.66)
+        } else if line.hasPrefix("音乐标签模型已就绪") {
+            stage("完成安装核验", at: 0.98)
+        } else if line.hasPrefix("音乐标签模型尚未下载完整") {
+            stage("音乐标签模型待续传", at: fraction)
+        } else if line.hasPrefix("正在校验下载文件") {
+            download = nil
+            downloadRange = nil
         }
         return self != previous
     }
@@ -75,13 +177,14 @@ struct Repository {
         parts.path = "/repos/sudazz777/DaFenQi/contents/dist/\(file)"
         parts.queryItems = [URLQueryItem(name: "ref", value: "main")]
         guard let url = parts.url else { throw ManagerError("无效的仓库文件地址。") }
-        var request = URLRequest(url: url, timeoutInterval: 30)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+        request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
         request.setValue("application/vnd.github.raw+json", forHTTPHeaderField: "Accept")
         request.setValue("DaFenQi-Plugin-Manager", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await session.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if status == 404 {
-            throw ManagerError("GitHub 稳定分支暂未提供插件更新清单。可使用内置安装包。")
+            throw ManagerError("GitHub 稳定分支暂未提供请求的更新文件。")
         }
         guard status == 200 else { throw ManagerError("GitHub 暂时无法读取更新（HTTP \(status)）。") }
         return data
@@ -123,7 +226,32 @@ struct LocalPlugins: Sendable {
         }
         let hash = digest(payload)
         if let saved = receipt(plugin.id), hash == saved.entrySha256 { return saved.version }
-        return candidates.first { $0.id == plugin.id && $0.entrySha256 == hash }?.version ?? "已安装，版本未知"
+        for candidate in candidates where candidate.id == plugin.id {
+            if candidate.entrySha256 == hash { return candidate.version }
+            if let version = candidate.previousEntryVersions?[hash] { return version }
+        }
+        return "已安装，版本未知"
+    }
+
+    func installedBytes(_ plugin: Plugin) -> Int64? {
+        let fm = FileManager.default
+        let launcher = scripts.appendingPathComponent(plugin.entry)
+        guard let attributes = try? fm.attributesOfItem(atPath: launcher.path),
+              let size = attributes[.size] as? NSNumber else { return nil }
+        var total = size.int64Value
+        var directories = [archive(plugin).deletingLastPathComponent()]
+        if plugin.runtime == "desktop-python" {
+            directories.append(home.appendingPathComponent("Library/Application Support/AutoBeat"))
+        }
+        directories = directories.filter { fm.fileExists(atPath: $0.path) }
+        guard !directories.isEmpty else { return total }
+        guard let output = try? command("/usr/bin/du", ["-sk"] + directories.map(\.path), directory: home) else { return nil }
+        for line in output.split(separator: "\n") {
+            if let blocks = line.split(separator: "\t", maxSplits: 1).first.flatMap({ Int64($0) }) {
+                total += blocks * 1024
+            }
+        }
+        return total
     }
 
     func run(_ plugin: Plugin, bytes: Data, removing: Bool,
@@ -136,7 +264,7 @@ struct LocalPlugins: Sendable {
         let zip = work.appendingPathComponent("package.zip")
         let unpacked = work.appendingPathComponent("package", isDirectory: true)
         try bytes.write(to: zip, options: .atomic)
-        report?(InstallProgress(label: "解压并校验安装包"))
+        report?(InstallProgress(label: "解压并校验安装包", fraction: 0.05))
         _ = try command("/usr/bin/ditto", ["-x", "-k", zip.path, unpacked.path], directory: work)
         let scriptName = removing ? plugin.uninstall : plugin.install
         let entries = try fm.contentsOfDirectory(at: unpacked, includingPropertiesForKeys: [.isDirectoryKey])
@@ -145,8 +273,11 @@ struct LocalPlugins: Sendable {
               (try? script.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])).map({ $0.isRegularFile == true && $0.isSymbolicLink != true }) == true else {
             throw ManagerError("安装包中找不到插件操作脚本。")
         }
-        report?(InstallProgress(label: removing ? "正在卸载插件" : "正在安装插件"))
-        let output = try command("/bin/bash", [script.path], directory: script.deletingLastPathComponent(), report: report)
+        let start = InstallProgress(label: removing ? "正在卸载插件" : "正在安装插件",
+                                    fraction: plugin.runtime == "desktop-python" && !removing ? 0.08 : 0.25)
+        report?(start)
+        let output = try command("/bin/bash", [script.path], directory: script.deletingLastPathComponent(),
+                                 progress: start, report: report)
         let launcher = scripts.appendingPathComponent(plugin.entry)
         let receipts = data.appendingPathComponent("receipts", isDirectory: true)
         let receipt = receipts.appendingPathComponent(plugin.id + ".json")
@@ -174,6 +305,7 @@ func digest(_ data: Data) -> String {
 }
 
 func command(_ executable: String, _ args: [String], directory: URL,
+             progress initialProgress: InstallProgress = InstallProgress(label: ""),
              report: (@Sendable (InstallProgress) -> Void)? = nil) throws -> String {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: executable)
@@ -186,7 +318,7 @@ func command(_ executable: String, _ args: [String], directory: URL,
     let handle = stream.fileHandleForReading
     var bytes = Data()
     var pending = Data()
-    var progress = InstallProgress(label: "")
+    var progress = initialProgress
     while true {
         let chunk = handle.availableData
         if chunk.isEmpty { break }

@@ -4,62 +4,87 @@
     {
       "id": "optimized-media",
       "name": "优化媒体检测",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "entry": "优化媒体检测.lua",
       "package": "DaFenQi-macOS.zip",
       "runtime": "host-lua",
       "install": "一键安装.command",
       "uninstall": "一键卸载.command",
-      "sha256": "ae74c89ce49a46e2772f0ec7e9cd85b4705578a810d31bdc571c5fa3b078bc62",
-      "entrySha256": "596c95ae5f210d16f30e13f98c990cc559cc4eacddc5952a33c405973076818a"
+      "previousEntryVersions": {
+        "596c95ae5f210d16f30e13f98c990cc559cc4eacddc5952a33c405973076818a": "1.0.0"
+      },
+      "sha256": "1f302ff89465aa38c557baf451d275556d9e5b25ba19bcb78f74ab550e35d0b2",
+      "packageBytes": 17525,
+      "entrySha256": "06eded5b55d5c336e16d2da52a2c89570026c6a0a4fe72e52d25437dc1d2e02f"
     },
     {
       "id": "smart-beat",
       "name": "智能踩点助手",
-      "version": "1.0.4",
+      "version": "1.0.1",
       "entry": "智能踩点助手.py",
       "package": "smart-beat-macos.zip",
+      "firstInstallBytes": 1600000000,
+      "estimatedInstalledBytes": 5300000000,
       "runtime": "desktop-python",
       "install": "一键安装.command",
       "uninstall": "一键卸载.command",
-      "sha256": "54f5c02e861b6c5729a71d82ae8090ec78d1cc71430b243604db8a4c07fbc1d8",
-      "entrySha256": "f76bddcc497cda8d3c34e9b1d98e51af7dd393501d90ecc622c4bb85864e0b07"
+      "supersededVersions": [
+        "1.0.2",
+        "1.0.3",
+        "1.0.4",
+        "1.0.5"
+      ],
+      "sha256": "b91720535dd041eb4d6b1b4a30bc7b8259f3dcd79b220a86c9da577062dd9fbd",
+      "packageBytes": 81124,
+      "entrySha256": "3c177803a5e4c14595df5c67c3485333c54c3ded51d33adcac9b8c00eec24fb1"
     },
     {
       "id": "srt-subtitle-style-presets",
       "name": "字幕样式预设",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "entry": "字幕样式预设.py",
       "package": "srt-subtitle-style-presets.zip",
       "runtime": "host-python",
       "install": "一键安装.command",
       "uninstall": "一键卸载.command",
-      "sha256": "e9cd17bddbbc4071ec0f28719e12c6fcd9c895882a2cdb26c14c5212b10eaec5",
-      "entrySha256": "7a5653a476307863e1d1ad1eba0f702d319022d808c665909941994860a8b2d3"
+      "previousEntryVersions": {
+        "7a5653a476307863e1d1ad1eba0f702d319022d808c665909941994860a8b2d3": "1.0.0"
+      },
+      "sha256": "48cbbaa870f1d3b1e7dc701520112b603ca1d81588ea7798089123f9ec067670",
+      "packageBytes": 23902,
+      "entrySha256": "de71a4713698586f362ae4c6503482be696b8272c509a6ce14f9fc96a4d3d6c0"
     },
     {
       "id": "srt-to-plain-text",
       "name": "SRT 转普通文本",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "entry": "SRT 转普通文本.py",
       "package": "srt-to-plain-text.zip",
       "runtime": "host-python",
       "install": "一键安装.command",
       "uninstall": "一键卸载.command",
-      "sha256": "caf4078f9f6a60171d375e24d1e29ad0206ed689d4ad80e40975f5b5c7cdbbc8",
-      "entrySha256": "f2063c6857faa1fe332d8359a071500f74b23062d4691643577c3792b3761974"
+      "previousEntryVersions": {
+        "f2063c6857faa1fe332d8359a071500f74b23062d4691643577c3792b3761974": "1.0.0"
+      },
+      "sha256": "1f173578d0dd72ce727e0bbc8c1ad21bda4da1e0c22602a949a02a5859180976",
+      "packageBytes": 16519,
+      "entrySha256": "ce4eabd366d67851948936e6811a9fdade65a9e1ba3b212781e822003a421e65"
     },
     {
       "id": "subtitle-search",
       "name": "字幕检索",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "entry": "字幕检索.lua",
       "package": "subtitle-search-macos.zip",
       "runtime": "host-lua",
       "install": "一键安装.command",
       "uninstall": "一键卸载.command",
-      "sha256": "a007428348ad64c78970c35fa2e0f87e660e0f46c39bdc5407ff5dc528b464e8",
-      "entrySha256": "e30232c4396d2a5eb4e30ffae12768656b6ffd47e5ded21dff874dd7b06c3107"
+      "previousEntryVersions": {
+        "e30232c4396d2a5eb4e30ffae12768656b6ffd47e5ded21dff874dd7b06c3107": "1.0.0"
+      },
+      "sha256": "e67006ef9132a07e3cf176ea505c9128603ecf9ab49e8ff9ccb68511370d4bb4",
+      "packageBytes": 13658,
+      "entrySha256": "31cfee3a764a237371a583717a4d887d4c3a65157098eaff71fa87f910c8b983"
     }
   ]
 }

@@ -8,12 +8,13 @@ PLUGINS = ROOT / "plugins"
 
 
 def manifests():
-    return [json.loads(path.read_text(encoding="utf-8")) for path in sorted(PLUGINS.glob("*/plugin.json"))]
+    plugins = (json.loads(path.read_text(encoding="utf-8")) for path in PLUGINS.glob("*/plugin.json"))
+    return sorted(plugins, key=lambda plugin: plugin["id"])
 
 
 def script_source(filename):
     plugin = next(item for item in manifests() if item["entry"] == filename)
-    source = (PLUGINS / plugin["id"] / filename).read_bytes()
+    source = (PLUGINS / plugin["name"] / filename).read_bytes()
     if plugin["id"] == "subtitle-search":
         helper = (ROOT / "shared/lua/subtitle_support.lua").read_bytes()
         source = source.replace(b"-- @DAFENQI_SUBTITLE_SUPPORT@\n", helper)

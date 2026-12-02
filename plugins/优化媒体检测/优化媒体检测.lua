@@ -1,3 +1,4 @@
+-- DaFenQi Plugin Version: 1.0.1
 -- DaFenQi 0.2: macOS shared optimized-media scanner and selective cleaner.
 -- Only validated CacheClip/OptimizedMedia groups are eligible. No project ownership is inferred.
 local moduleMode = (...) == 'DaFenQiCore'
