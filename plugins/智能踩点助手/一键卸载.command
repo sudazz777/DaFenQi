@@ -10,7 +10,7 @@ if [[ -L "$autob_dir" ]]; then
 fi
 if [[ -f "$autob_dir/app.lock" ]]; then
     app_pid="$(head -n 1 "$autob_dir/app.lock")"
-    if [[ "$app_pid" =~ ^[0-9]+$ ]] && /bin/ps -p "$app_pid" -o command= | /usr/bin/grep -q 'autobeat.app'; then
+    if [[ "$app_pid" =~ ^[0-9]+$ ]] && /bin/ps -p "$app_pid" -o command= | /usr/bin/grep -Eq 'autobeat\.app|/AutoBeat\.app/Contents/MacOS/AutoBeat'; then
         echo '请先关闭智能踩点助手窗口，再卸载。'; exit 1
     fi
 fi

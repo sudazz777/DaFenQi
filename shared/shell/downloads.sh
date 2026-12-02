@@ -21,6 +21,7 @@ download() {
                 --continue-at - --connect-timeout 20 --max-time "$timeout" \
                 --speed-time 60 --speed-limit 512 --proto '=https' --tlsv1.2 \
                 --write-out '%{http_code}' "$url" -o "$partial"); then
+            printf '正在校验下载文件 %s…\n' "${target##*/}"
             if hash_ok "$partial" "$digest"; then
                 /bin/mv -f -- "$partial" "$target"
                 return

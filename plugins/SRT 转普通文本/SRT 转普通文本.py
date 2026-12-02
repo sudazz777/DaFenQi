@@ -1,3 +1,4 @@
+# DaFenQi Plugin Version: 1.0.1
 """Convert timeline subtitles to native DaVinci Resolve Text titles."""
 
 from base64 import b64decode

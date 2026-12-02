@@ -27,6 +27,9 @@ readonly drum_file="955717e8-8726e21a.th"
 [[ -f "$source_launcher" && -f 下载组件.sh && -f dafenqi_shared/__init__.py && -f autobeat/app.py && -f autobeat/icon.png && -f autobeat/checkmark.png && -f requirements.txt ]] || {
     echo '请先完整解压安装包。'; exit 1;
 }
+[[ -f launcher/Info.plist && -f launcher/start.py ]] || {
+    echo '安装包缺少启动组件，请重新解压后再试。'; exit 1;
+}
 if [[ -e "$launcher" || -L "$launcher" ]]; then
     [[ ! -L "$launcher" && "$(head -n 1 "$launcher")" == '# AutoBeat managed Resolve launcher v1' ]] || {
         echo '已有同名脚本，请先将该文件改名再安装。'; exit 1;
@@ -58,7 +61,7 @@ source "$package_dir/下载组件.sh"
 
 if [[ -f "$autob_dir/app.lock" ]]; then
     app_pid="$(head -n 1 "$autob_dir/app.lock")"
-    if [[ "$app_pid" =~ ^[0-9]+$ ]] && /bin/ps -p "$app_pid" -o command= | /usr/bin/grep -q 'autobeat.app'; then
+    if [[ "$app_pid" =~ ^[0-9]+$ ]] && /bin/ps -p "$app_pid" -o command= | /usr/bin/grep -Eq 'autobeat\.app|/AutoBeat\.app/Contents/MacOS/AutoBeat'; then
         echo '请先关闭正在运行的智能踩点助手窗口。'; exit 1
     fi
 fi
@@ -79,12 +82,17 @@ export UV_PYTHON_BIN_DIR="$autob_dir/bootstrap/bin"
 export HF_HOME="$autob_dir/cache/huggingface"
 export HF_HUB_OFFLINE=1
 base_python="$autob_dir/python/cpython-3.12-macos-aarch64-none/bin/python3.12"
-if [[ ! -x "$base_python" ]]; then "$uv" python install --no-bin 3.12; fi
+if [[ ! -x "$base_python" ]]; then
+    echo '正在安装 Python…'
+    "$uv" python install --no-bin 3.12
+fi
 package_python="$runtime/.venv/bin/python"
+echo '正在创建虚拟环境或复用已有环境…'
 if [[ ! -x "$package_python" ]]; then "$uv" venv --python "$base_python" "$runtime/.venv"; fi
 
 requirements="$package_dir/requirements.txt"
 if [[ "${1:-}" == --demucs ]]; then requirements="$package_dir/requirements-demucs.txt"; fi
+echo '正在安装运行依赖…'
 "$uv" pip install --python "$package_python" -r "$requirements"
 echo '校验本地模型…'
 download "$model_mirror" "$model_sha" "$autob_dir/models/final0.ckpt" 600 "$model_url"
@@ -109,10 +117,19 @@ if [[ "${1:-}" == --demucs ]]; then
     download "https://dl.fbaipublicfiles.com/demucs/hybrid_transformer/$drum_file" \
         "$drum_sha" "$autob_dir/models/demucs/$drum_file"
 fi
+echo '正在验证运行环境…'
 mkdir -p "$temporary/app/autobeat"
 cp -R "$package_dir/dafenqi_shared" "$temporary/app/"
 cp "$package_dir/autobeat/"*.py "$package_dir/autobeat/icon.png" "$package_dir/autobeat/checkmark.png" "$temporary/app/autobeat/"
-"$package_python" -B - "$temporary/app" <<'PY'
+bundle="$temporary/app/AutoBeat.app/Contents"
+mkdir -p "$bundle/MacOS"
+cp "$package_dir/launcher/Info.plist" "$bundle/Info.plist"
+cp "$package_dir/launcher/start.py" "$temporary/app/start.py"
+# Give Launch Services the Python executable's application identity before Qt starts.
+cp -cL "$package_python" "$bundle/MacOS/AutoBeat" || cp -L "$package_python" "$bundle/MacOS/AutoBeat"
+ln -s "$runtime/.venv/pyvenv.cfg" "$bundle/pyvenv.cfg"
+ln -s "$runtime/.venv/lib" "$bundle/lib"
+"$bundle/MacOS/AutoBeat" -E -B - "$temporary/app" <<'PY'
 import sys
 sys.path.insert(0, sys.argv[1])
 from autobeat.app import Window
@@ -142,6 +159,7 @@ cp "$package_dir/$source_launcher" "$launcher"
 chmod 644 "$launcher"
 cmp "$package_dir/$source_launcher" "$launcher"
 test -x "$autob_dir/current/.venv/bin/python"
+test -x "$autob_dir/current/app/AutoBeat.app/Contents/MacOS/AutoBeat"
 test -f "$autob_dir/current/app/autobeat/app.py"
 if [[ -f "$previous_launcher" && ! -L "$previous_launcher" &&
       "$(head -n 1 "$previous_launcher")" == '# AutoBeat managed Resolve launcher v1' ]]; then
@@ -150,7 +168,10 @@ if [[ -f "$previous_launcher" && ! -L "$previous_launcher" &&
 fi
 echo '智能踩点助手基础功能已安装。'
 printf '已核对脚本入口 %s\n' "$launcher"
-if ! install_catalog; then
+echo '准备音乐标签模型…'
+if install_catalog; then
+    echo '音乐标签模型已就绪。'
+else
     echo '音乐标签模型尚未下载完整。踩点功能可用，重新运行安装可接着下载标签模型。'
 fi
 echo '请重启达芬奇，再从「工作区 → 脚本 → 智能踩点助手」打开。'

@@ -1,10 +1,13 @@
 {
   "id": "srt-subtitle-style-presets",
   "name": "字幕样式预设",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "entry": "字幕样式预设.py",
   "package": "srt-subtitle-style-presets.zip",
   "runtime": "host-python",
   "install": "一键安装.command",
-  "uninstall": "一键卸载.command"
+  "uninstall": "一键卸载.command",
+  "previousEntryVersions": {
+    "7a5653a476307863e1d1ad1eba0f702d319022d808c665909941994860a8b2d3": "1.0.0"
+  }
 }

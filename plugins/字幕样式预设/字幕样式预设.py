@@ -1,3 +1,4 @@
+# DaFenQi Plugin Version: 1.0.1
 """Save and apply native DaVinci Resolve subtitle-track styles."""
 
 from base64 import b64decode

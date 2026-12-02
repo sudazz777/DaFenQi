@@ -1,3 +1,4 @@
+-- DaFenQi Plugin Version: 1.0.1
 -- DaFenQi implementation of the timeline subtitle search from Sunday映像.
 -- @DAFENQI_SUBTITLE_SUPPORT@
 local arrowPath

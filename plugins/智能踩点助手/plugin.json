@@ -1,0 +1,18 @@
+{
+  "id": "smart-beat",
+  "name": "智能踩点助手",
+  "version": "1.0.1",
+  "entry": "智能踩点助手.py",
+  "package": "smart-beat-macos.zip",
+  "firstInstallBytes": 1600000000,
+  "estimatedInstalledBytes": 5300000000,
+  "runtime": "desktop-python",
+  "install": "一键安装.command",
+  "uninstall": "一键卸载.command",
+  "supersededVersions": [
+    "1.0.2",
+    "1.0.3",
+    "1.0.4",
+    "1.0.5"
+  ]
+}
