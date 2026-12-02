@@ -14,8 +14,10 @@ final class Manager: ObservableObject {
     @Published var progress: InstallProgress?
     @Published var checking = false
     @Published var checkingSoftware = false
-    @Published var softwareUpdate: ManagerRelease?
-    @Published var showSoftwareUpdate = false
+    @Published var softwareStatus: String?
+    @Published private(set) var preparedUpdate: PreparedManagerUpdate?
+    @Published private(set) var softwareDownloadAvailable = false
+    private var relaunchForUpdate = false
     private var activityID: UUID?
     private var sizeTask: Task<Void, Never>?
     @Published var showLog = false
@@ -27,7 +29,7 @@ final class Manager: ObservableObject {
     let softwareVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "未知"
     private let softwareBuild = Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0
 
-    var busy: Bool { checking || checkingSoftware || active != nil }
+    var busy: Bool { checking || active != nil }
 
     init() {
         do {
@@ -37,6 +39,11 @@ final class Manager: ObservableObject {
             refreshLocal()
             status = "请选择要管理的插件。"
         } catch { status = error.localizedDescription }
+        let result = local.data.appendingPathComponent("software-update-result.txt")
+        if let message = try? String(contentsOf: result, encoding: .utf8) {
+            softwareStatus = message
+            try? FileManager.default.removeItem(at: result)
+        }
     }
 
     func refreshLocal() {
@@ -82,21 +89,82 @@ final class Manager: ObservableObject {
         }
     }
 
-    func checkSoftware() async {
-        guard !busy else { return }
+    func monitorSoftwareUpdates() async {
+        while !Task.isCancelled {
+            await checkSoftware(automatic: true)
+            do { try await Task.sleep(for: .seconds(6 * 60 * 60)) }
+            catch { return }
+        }
+    }
+
+    func checkSoftware(automatic: Bool = false) async {
+        guard !checkingSoftware, preparedUpdate == nil else { return }
         checkingSoftware = true
         defer { checkingSoftware = false }
+        if !automatic { softwareStatus = "正在检查软件更新…" }
+        var foundVersion: String?
         do {
             let release = try ManagerRelease(bytes: await Repository().read("manager-index.json"))
-            if release.build > softwareBuild {
-                softwareUpdate = release
-                showSoftwareUpdate = true
-                status = "达芬奇插件管理 \(release.version) 可下载。"
-            } else {
-                status = "当前软件版本 \(softwareVersion) · GitHub 稳定版 \(release.version)。"
+            guard release.build > softwareBuild else {
+                softwareDownloadAvailable = false
+                if !automatic {
+                    softwareStatus = "当前软件版本 \(softwareVersion) · GitHub 稳定版 \(release.version)。"
+                }
+                return
             }
+            softwareDownloadAvailable = true
+            foundVersion = release.version
+            guard PreparedManagerUpdate.canReplace(Bundle.main.bundleURL) else {
+                softwareStatus = "新版 \(release.version) 可用。将管理器拖到「应用程序」后即可自动安装。"
+                return
+            }
+            softwareStatus = "正在后台下载管理器 \(release.version)…"
+            let prepared = try await PreparedManagerUpdate.download(release)
+            if Task.isCancelled {
+                prepared.discard()
+                return
+            }
+            preparedUpdate = prepared
+            softwareDownloadAvailable = false
+            softwareStatus = "管理器 \(release.version) 已就绪，退出时自动安装。"
         } catch {
-            status = "检查软件更新失败。\(error.localizedDescription)"
+            if Task.isCancelled { return }
+            if let foundVersion {
+                softwareStatus = "管理器 \(foundVersion) 暂未能自动准备。可重试或下载 DMG。"
+                NSLog("Manager software update preparation failed: %@", error.localizedDescription)
+            } else if !automatic {
+                softwareStatus = "检查软件更新失败。\(error.localizedDescription)"
+            }
+        }
+    }
+
+    func requestUpdateRestart() {
+        guard preparedUpdate != nil, !busy else { return }
+        relaunchForUpdate = true
+        NSApp.terminate(nil)
+    }
+
+    func scheduleUpdateAtQuit() -> Bool {
+        guard let update = preparedUpdate else { return true }
+        if active != nil {
+            update.discard()
+            return true
+        }
+        do {
+            _ = try update.schedule(replacing: Bundle.main.bundleURL, resultDirectory: local.data,
+                                    relaunch: relaunchForUpdate)
+            return true
+        } catch {
+            let message = "管理器更新未能启动。\(error.localizedDescription)"
+            if relaunchForUpdate {
+                relaunchForUpdate = false
+                softwareStatus = message
+                return false
+            }
+            try? message.write(to: local.data.appendingPathComponent("software-update-result.txt"),
+                               atomically: true, encoding: .utf8)
+            update.discard()
+            return true
         }
     }
 
@@ -152,12 +220,21 @@ final class Manager: ObservableObject {
     }
 }
 
+@MainActor
+final class ManagerLifecycle: NSObject, NSApplicationDelegate {
+    let manager = Manager()
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        manager.scheduleUpdateAtQuit() ? .terminateNow : .terminateCancel
+    }
+}
+
 @main
 struct PluginManagerApp: App {
-    @StateObject private var manager = Manager()
+    @NSApplicationDelegateAdaptor(ManagerLifecycle.self) private var lifecycle
     var body: some Scene {
         WindowGroup("达芬奇插件管理") {
-            ManagerView(manager: manager)
+            ManagerView(manager: lifecycle.manager)
                 .frame(minWidth: 680, minHeight: 480)
         }
         .defaultSize(width: 760, height: 525)
@@ -176,7 +253,7 @@ struct ManagerView: View {
                 }
                 Spacer()
                 Button("检查软件更新") { Task { await manager.checkSoftware() } }
-                    .disabled(manager.busy)
+                    .disabled(manager.checkingSoftware || manager.preparedUpdate != nil)
                 Button("检查插件更新") { Task { await manager.check() } }
                     .buttonStyle(.borderedProminent)
                     .disabled(manager.busy)
@@ -194,10 +271,23 @@ struct ManagerView: View {
                     }
                 }
                 HStack {
-                    if manager.checking || manager.checkingSoftware { ProgressView().controlSize(.small) }
+                    if manager.checking { ProgressView().controlSize(.small) }
                     Text(manager.status).foregroundStyle(.secondary).textSelection(.enabled)
                     Spacer()
                     if !manager.log.isEmpty { Button("安装日志") { manager.showLog = true } }
+                }
+                if let status = manager.softwareStatus {
+                    HStack {
+                        if manager.checkingSoftware { ProgressView().controlSize(.small) }
+                        Text(status).foregroundStyle(.secondary).lineLimit(2)
+                        Spacer()
+                        if manager.preparedUpdate != nil {
+                            Button("更新并重启") { manager.requestUpdateRestart() }
+                                .disabled(manager.busy)
+                        } else if manager.softwareDownloadAvailable {
+                            Button("下载 DMG") { NSWorkspace.shared.open(ManagerRelease.downloadURL) }
+                        }
+                    }
                 }
             }
         }
@@ -220,13 +310,8 @@ struct ManagerView: View {
                 Text("同时删除此插件的模型、缓存和独立环境。")
             }
         }
-        .alert("发现软件新版本", isPresented: $manager.showSoftwareUpdate, presenting: manager.softwareUpdate) { _ in
-            Button("下载新版 DMG") { NSWorkspace.shared.open(ManagerRelease.downloadURL) }
-            Button("稍后", role: .cancel) {}
-        } message: { release in
-            Text("当前版本 \(manager.softwareVersion)，GitHub 稳定版 \(release.version)。")
-        }
         .task { await manager.check() }
+        .task { await manager.monitorSoftwareUpdates() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             Task { await manager.check() }
         }
