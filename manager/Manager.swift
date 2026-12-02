@@ -3,6 +3,8 @@ import SwiftUI
 
 @MainActor
 final class Manager: ObservableObject {
+    enum CheckScope { case automatic, plugins, software }
+
     @Published var bundled: [Plugin] = []
     @Published var plugins: [Plugin] = []
     @Published var githubVersions: [String: String] = [:]
@@ -14,12 +16,12 @@ final class Manager: ObservableObject {
     @Published var progress: InstallProgress?
     @Published var checking = false
     @Published var checkingSoftware = false
+    @Published private(set) var readingCatalog = false
     @Published var softwareStatus: String?
     @Published private(set) var preparedUpdate: PreparedManagerUpdate?
     @Published private(set) var softwareDownloadAvailable = false
     private var relaunchForUpdate = false
     private var activityID: UUID?
-    private var nextAutomaticPluginCheck = Date.distantPast
     private var sizeTask: Task<Void, Never>?
     @Published var showLog = false
     @Published var removing: Plugin?
@@ -30,7 +32,7 @@ final class Manager: ObservableObject {
     let softwareVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "未知"
     private let softwareBuild = Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0
 
-    var busy: Bool { checking || active != nil }
+    var busy: Bool { active != nil }
 
     init() {
         do {
@@ -71,62 +73,67 @@ final class Manager: ObservableObject {
         return plugin.isUpdate(from: installed)
     }
 
-    func check(automatic: Bool = false) async {
-        guard !busy else { return }
-        let now = Date()
-        if automatic, now < nextAutomaticPluginCheck {
-            refreshLocal()
-            return
-        }
-        nextAutomaticPluginCheck = now.addingTimeInterval(5 * 60)
-        checking = true
-        defer { checking = false }
-        do {
-            let bytes = try await Repository().read("plugin-index.json")
-            let remote = try PluginIndex(bytes: bytes).plugins
-            githubVersions = Dictionary(uniqueKeysWithValues: remote.map { ($0.id, $0.version) })
-            plugins = remote
-            refreshLocal()
-            let count = plugins.filter(updateAvailable).count
-            status = count == 0 ? "已读取 GitHub 稳定版版本。" : "发现 \(count) 个 GitHub 插件更新。"
-        } catch {
-            if Task.isCancelled { return }
-            githubVersions = [:]
-            refreshLocal()
-            status = error.localizedDescription
-        }
-    }
-
-    func monitorSoftwareUpdates() async {
+    func monitorUpdates() async {
         while !Task.isCancelled {
-            await checkSoftware(automatic: true)
-            do { try await Task.sleep(for: .seconds(6 * 60 * 60)) }
+            await checkUpdates(.automatic)
+            do { try await Task.sleep(for: .seconds(24 * 60 * 60)) }
             catch { return }
         }
     }
 
-    func checkSoftware(automatic: Bool = false) async {
-        guard !checkingSoftware, preparedUpdate == nil else { return }
-        checkingSoftware = true
-        defer { checkingSoftware = false }
-        if !automatic { softwareStatus = "正在检查软件更新…" }
-        var foundVersion: String?
+    func checkUpdates(_ scope: CheckScope) async {
+        let checkPlugins = scope != .software
+        let checkSoftware = scope != .plugins && !checkingSoftware && preparedUpdate == nil
+        guard !readingCatalog, checkPlugins || checkSoftware else { return }
+        readingCatalog = true
+        checking = checkPlugins
+        if checkSoftware { checkingSoftware = true }
+        defer { if checkSoftware { checkingSoftware = false } }
+        if scope == .software { softwareStatus = "正在检查软件更新…" }
+
+        let catalog: VersionCatalog
         do {
-            let release = try ManagerRelease(bytes: await Repository().read("manager-index.json"))
-            guard release.build > softwareBuild else {
-                softwareDownloadAvailable = false
-                if !automatic {
-                    softwareStatus = "当前软件版本 \(softwareVersion) · GitHub 稳定版 \(release.version)。"
-                }
-                return
+            catalog = try VersionCatalog(bytes: await Repository().read("version.json"))
+        } catch {
+            readingCatalog = false
+            checking = false
+            guard !Task.isCancelled else { return }
+            if checkPlugins {
+                githubVersions = [:]
+                if !busy { status = "暂时无法检查更新。已安装的插件仍可使用。" }
             }
-            softwareDownloadAvailable = true
-            foundVersion = release.version
-            guard PreparedManagerUpdate.canReplace(Bundle.main.bundleURL) else {
-                softwareStatus = "新版 \(release.version) 可用。将管理器拖到「应用程序」后即可自动安装。"
-                return
+            if scope == .software { softwareStatus = "检查软件更新失败。\(error.localizedDescription)" }
+            return
+        }
+        readingCatalog = false
+        checking = false
+        if checkPlugins {
+            githubVersions = Dictionary(uniqueKeysWithValues: catalog.plugins.map { ($0.id, $0.version) })
+            plugins = catalog.plugins
+            if !busy {
+                refreshLocal()
+                let count = plugins.filter(updateAvailable).count
+                status = count == 0 ? "已读取 GitHub 稳定版版本。" : "发现 \(count) 个 GitHub 插件更新。"
             }
-            softwareStatus = "正在后台下载管理器 \(release.version)…"
+        }
+        if checkSoftware { await prepareSoftwareUpdate(catalog.manager, automatic: scope == .automatic) }
+    }
+
+    private func prepareSoftwareUpdate(_ release: ManagerRelease, automatic: Bool) async {
+        guard release.build > softwareBuild else {
+            softwareDownloadAvailable = false
+            if !automatic {
+                softwareStatus = "当前软件版本 \(softwareVersion) · GitHub 稳定版 \(release.version)。"
+            }
+            return
+        }
+        softwareDownloadAvailable = true
+        guard PreparedManagerUpdate.canReplace(Bundle.main.bundleURL) else {
+            softwareStatus = "新版 \(release.version) 可用。将管理器拖到「应用程序」后即可自动安装。"
+            return
+        }
+        softwareStatus = "正在后台下载管理器 \(release.version)…"
+        do {
             let prepared = try await PreparedManagerUpdate.download(release)
             if Task.isCancelled {
                 prepared.discard()
@@ -137,12 +144,8 @@ final class Manager: ObservableObject {
             softwareStatus = "管理器 \(release.version) 已就绪，退出时自动安装。"
         } catch {
             if Task.isCancelled { return }
-            if let foundVersion {
-                softwareStatus = "管理器 \(foundVersion) 暂未能自动准备。可重试或下载 DMG。"
-                NSLog("Manager software update preparation failed: %@", error.localizedDescription)
-            } else if !automatic {
-                softwareStatus = "检查软件更新失败。\(error.localizedDescription)"
-            }
+            softwareStatus = "管理器 \(release.version) 暂未能自动准备。可重试或下载 DMG。"
+            NSLog("Manager software update preparation failed: %@", error.localizedDescription)
         }
     }
 
@@ -199,7 +202,7 @@ final class Manager: ObservableObject {
                 bytes = stored
             } else {
                 progress = InstallProgress(label: "获取插件安装包", fraction: 0.02)
-                bytes = try await Repository().read(package.package)
+                bytes = try await Repository().read(package.package, sha256: package.sha256)
             }
             let local = local
             log = try await Task.detached(priority: .userInitiated) {
@@ -228,9 +231,17 @@ final class Manager: ObservableObject {
 @MainActor
 final class ManagerLifecycle: NSObject, NSApplicationDelegate {
     let manager = Manager()
+    private var updateMonitor: Task<Void, Never>?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        guard updateMonitor == nil else { return }
+        updateMonitor = Task { await manager.monitorUpdates() }
+    }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        manager.scheduleUpdateAtQuit() ? .terminateNow : .terminateCancel
+        guard manager.scheduleUpdateAtQuit() else { return .terminateCancel }
+        updateMonitor?.cancel()
+        return .terminateNow
     }
 }
 
@@ -257,11 +268,11 @@ struct ManagerView: View {
                     Text("软件版本 \(manager.softwareVersion)").font(.subheadline).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("检查软件更新") { Task { await manager.checkSoftware() } }
-                    .disabled(manager.checkingSoftware || manager.preparedUpdate != nil)
-                Button("检查插件更新") { Task { await manager.check() } }
+                Button("检查软件更新") { Task { await manager.checkUpdates(.software) } }
+                    .disabled(manager.readingCatalog || manager.checkingSoftware || manager.preparedUpdate != nil)
+                Button("检查插件更新") { Task { await manager.checkUpdates(.plugins) } }
                     .buttonStyle(.borderedProminent)
-                    .disabled(manager.busy)
+                    .disabled(manager.readingCatalog)
             }
             ScrollView {
                 VStack(spacing: 8) {
@@ -315,10 +326,8 @@ struct ManagerView: View {
                 Text("同时删除此插件的模型、缓存和独立环境。")
             }
         }
-        .task { await manager.check(automatic: true) }
-        .task { await manager.monitorSoftwareUpdates() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            Task { await manager.check(automatic: true) }
+            if !manager.busy { manager.refreshLocal() }
         }
     }
 

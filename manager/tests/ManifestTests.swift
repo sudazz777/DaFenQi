@@ -27,6 +27,14 @@ struct ManifestTests {
         precondition(progress.read("音乐标签模型已就绪。") && progress.download == nil && progress.fraction == 0.98)
         let indexURL = root.appendingPathComponent("dist/plugin-index.json")
         let index = try PluginIndex(bytes: Data(contentsOf: indexURL))
+        let catalog = try VersionCatalog(bytes: Data(contentsOf: indexURL.deletingLastPathComponent()
+            .appendingPathComponent("version.json")))
+        let release = try ManagerRelease(bytes: Data(contentsOf: indexURL.deletingLastPathComponent()
+            .appendingPathComponent("manager-index.json")))
+        precondition(catalog.manager.build == release.build && catalog.manager.sha256 == release.sha256)
+        precondition(catalog.plugins.map(\.id) == index.plugins.map(\.id))
+        precondition(catalog.plugins.map(\.version) == index.plugins.map(\.version))
+        precondition(catalog.plugins.map(\.sha256) == index.plugins.map(\.sha256))
         precondition(index.plugins.count == 5)
         let smartBeat = index.plugins.first { $0.id == "smart-beat" }!
         for old in smartBeat.supersededVersions ?? [] {
