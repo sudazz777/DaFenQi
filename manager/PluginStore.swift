@@ -171,22 +171,40 @@ struct Repository {
     var session = URLSession.shared
 
     func read(_ file: String) async throws -> Data {
-        var parts = URLComponents()
-        parts.scheme = "https"
-        parts.host = "api.github.com"
-        parts.path = "/repos/sudazz777/DaFenQi/contents/dist/\(file)"
-        parts.queryItems = [URLQueryItem(name: "ref", value: "main")]
-        guard let url = parts.url else { throw ManagerError("无效的仓库文件地址。") }
+        guard file.range(of: #"^[A-Za-z0-9-]+[.](json|zip)$"#, options: .regularExpression) != nil,
+              let raw = URL(string: "https://raw.githubusercontent.com/sudazz777/DaFenQi/refs/heads/main/dist/\(file)"),
+              let api = URL(string: "https://api.github.com/repos/sudazz777/DaFenQi/contents/dist/\(file)?ref=main") else {
+            throw ManagerError("无效的仓库文件地址。")
+        }
+        do {
+            return try await read(raw)
+        } catch {
+            try Task.checkCancellation()
+            if (error as? URLError)?.code == .cancelled { throw error }
+            return try await read(api, usingAPI: true)
+        }
+    }
+
+    private func read(_ url: URL, usingAPI: Bool = false) async throws -> Data {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
-        request.setValue("application/vnd.github.raw+json", forHTTPHeaderField: "Accept")
         request.setValue("DaFenQi-Plugin-Manager", forHTTPHeaderField: "User-Agent")
+        if usingAPI { request.setValue("application/vnd.github.raw+json", forHTTPHeaderField: "Accept") }
         let (data, response) = try await session.data(for: request)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        if status == 404 {
+        guard let http = response as? HTTPURLResponse,
+              http.url?.scheme == "https", http.url?.host == url.host else {
+            throw ManagerError("GitHub 更新地址响应异常。")
+        }
+        if http.statusCode == 404 {
             throw ManagerError("GitHub 稳定分支暂未提供请求的更新文件。")
         }
-        guard status == 200 else { throw ManagerError("GitHub 暂时无法读取更新（HTTP \(status)）。") }
+        if http.statusCode == 429 ||
+            (http.statusCode == 403 && http.value(forHTTPHeaderField: "X-RateLimit-Remaining") == "0") {
+            throw ManagerError("GitHub 暂时限制了更新查询，可以稍后再试。")
+        }
+        guard http.statusCode == 200 else {
+            throw ManagerError("GitHub 暂时无法读取更新（HTTP \(http.statusCode)）。")
+        }
         return data
     }
 }

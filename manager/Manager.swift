@@ -19,6 +19,7 @@ final class Manager: ObservableObject {
     @Published private(set) var softwareDownloadAvailable = false
     private var relaunchForUpdate = false
     private var activityID: UUID?
+    private var nextAutomaticPluginCheck = Date.distantPast
     private var sizeTask: Task<Void, Never>?
     @Published var showLog = false
     @Published var removing: Plugin?
@@ -70,8 +71,14 @@ final class Manager: ObservableObject {
         return plugin.isUpdate(from: installed)
     }
 
-    func check() async {
+    func check(automatic: Bool = false) async {
         guard !busy else { return }
+        let now = Date()
+        if automatic, now < nextAutomaticPluginCheck {
+            refreshLocal()
+            return
+        }
+        nextAutomaticPluginCheck = now.addingTimeInterval(5 * 60)
         checking = true
         defer { checking = false }
         do {
@@ -83,6 +90,7 @@ final class Manager: ObservableObject {
             let count = plugins.filter(updateAvailable).count
             status = count == 0 ? "已读取 GitHub 稳定版版本。" : "发现 \(count) 个 GitHub 插件更新。"
         } catch {
+            if Task.isCancelled { return }
             githubVersions = [:]
             refreshLocal()
             status = error.localizedDescription
@@ -307,10 +315,10 @@ struct ManagerView: View {
                 Text("同时删除此插件的模型、缓存和独立环境。")
             }
         }
-        .task { await manager.check() }
+        .task { await manager.check(automatic: true) }
         .task { await manager.monitorSoftwareUpdates() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            Task { await manager.check() }
+            Task { await manager.check(automatic: true) }
         }
     }
 
