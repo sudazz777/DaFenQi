@@ -55,8 +55,8 @@ struct PreparedManagerUpdate: Sendable {
     }
 
     static func download(_ release: ManagerRelease) async throws -> Self {
-        let request = URLRequest(url: ManagerRelease.downloadURL, cachePolicy: .reloadIgnoringLocalCacheData,
-                                 timeoutInterval: 60)
+        let archive = ManagerRelease.downloadURL.appending(queryItems: [URLQueryItem(name: "sha256", value: release.sha256)])
+        let request = URLRequest(url: archive, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
         let (file, response) = try await URLSession.shared.download(for: request)
         defer { try? FileManager.default.removeItem(at: file) }
         guard let http = response as? HTTPURLResponse, http.statusCode == 200,

@@ -52,3 +52,5 @@ release = {
 }
 package.with_name("manager-index.json").write_text(json.dumps(release, indent=2) + "\n", encoding="utf-8")
 PY
+/usr/bin/python3 "$repository/tools/build_update_catalog.py" "$(dirname "$output")/manager-index.json" \
+    "$repository/dist/plugin-index.json"

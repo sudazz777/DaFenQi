@@ -4,6 +4,7 @@ from io import BytesIO
 import json
 from zipfile import ZipFile
 
+from build_update_catalog import build_catalog
 from plugin_packages import ROOT, manifests, script_source
 
 
@@ -32,10 +33,14 @@ def build():
         plugin["sha256"] = sha(payload)
         plugin["packageBytes"] = len(payload)
         plugin["entrySha256"] = sha(source)
-    (ROOT / "dist/plugin-index.json").write_text(
+    index = ROOT / "dist/plugin-index.json"
+    index.write_text(
         json.dumps({"schema": 1, "plugins": entries}, indent=2, ensure_ascii=False) + "\n",
         encoding="utf-8",
     )
+    manager_index = index.with_name("manager-index.json")
+    if manager_index.is_file():
+        build_catalog(manager_index, index)
 
 
 if __name__ == "__main__":

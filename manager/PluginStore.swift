@@ -35,24 +35,45 @@ struct PluginIndex: Decodable {
 
     init(bytes: Data) throws {
         self = try JSONDecoder().decode(Self.self, from: bytes)
-        guard schema == 1, !plugins.isEmpty, plugins.allSatisfy({ $0.validates() }),
-              Set(plugins.map(\.id)).count == plugins.count else {
+        guard schema == 1, Self.validates(plugins) else {
             throw ManagerError("仓库的插件清单格式无法验证。")
         }
+    }
+
+    static func validates(_ plugins: [Plugin]) -> Bool {
+        !plugins.isEmpty && plugins.allSatisfy { $0.validates() } &&
+            Set(plugins.map(\.id)).count == plugins.count
     }
 }
 
 struct ManagerRelease: Codable, Sendable {
     let schema, build: Int
     let version, sha256: String
-    static let downloadURL = URL(string: "https://github.com/sudazz777/DaFenQi/raw/refs/heads/main/dist/dafenqi-plugin-manager.dmg")!
+    static let downloadURL = URL(string: "https://raw.githubusercontent.com/sudazz777/DaFenQi/refs/heads/main/dist/dafenqi-plugin-manager.dmg")!
 
     init(bytes: Data) throws {
         self = try JSONDecoder().decode(Self.self, from: bytes)
-        guard schema == 1, build > 0,
-              version.range(of: #"^[0-9]+[.][0-9]+[.][0-9]+$"#, options: .regularExpression) != nil,
-              sha256.range(of: #"^[0-9a-f]{64}$"#, options: .regularExpression) != nil else {
+        guard validates() else {
             throw ManagerError("软件版本信息无法验证。")
+        }
+    }
+
+    func validates() -> Bool {
+        schema == 1 && build > 0 &&
+            version.range(of: #"^[0-9]+[.][0-9]+[.][0-9]+$"#, options: .regularExpression) != nil &&
+            sha256.range(of: #"^[0-9a-f]{64}$"#, options: .regularExpression) != nil
+    }
+}
+
+struct VersionCatalog: Decodable {
+    let schema: Int
+    let manager: ManagerRelease
+    let plugins: [Plugin]
+
+    init(bytes: Data) throws {
+        self = try JSONDecoder().decode(Self.self, from: bytes)
+        guard schema == 1, manager.validates(), PluginIndex.validates(plugins) else {
+            throw ManagerError("统一版本清单格式无法验证。")
         }
     }
 }
@@ -170,14 +191,15 @@ struct InstallProgress: Equatable, Sendable {
 struct Repository {
     var session = URLSession.shared
 
-    func read(_ file: String) async throws -> Data {
+    func read(_ file: String, sha256: String? = nil) async throws -> Data {
         guard file.range(of: #"^[A-Za-z0-9-]+[.](json|zip)$"#, options: .regularExpression) != nil,
               let raw = URL(string: "https://raw.githubusercontent.com/sudazz777/DaFenQi/refs/heads/main/dist/\(file)"),
               let api = URL(string: "https://api.github.com/repos/sudazz777/DaFenQi/contents/dist/\(file)?ref=main") else {
             throw ManagerError("无效的仓库文件地址。")
         }
         do {
-            return try await read(raw)
+            let address = sha256.map { raw.appending(queryItems: [URLQueryItem(name: "sha256", value: $0)]) } ?? raw
+            return try await read(address)
         } catch {
             try Task.checkCancellation()
             if (error as? URLError)?.code == .cancelled { throw error }
