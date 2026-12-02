@@ -42,7 +42,7 @@ struct PluginIndex: Decodable {
     }
 }
 
-struct ManagerRelease: Decodable {
+struct ManagerRelease: Codable, Sendable {
     let schema, build: Int
     let version, sha256: String
     static let downloadURL = URL(string: "https://github.com/sudazz777/DaFenQi/raw/refs/heads/main/dist/dafenqi-plugin-manager.dmg")!

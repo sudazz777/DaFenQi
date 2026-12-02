@@ -16,14 +16,18 @@ volume="$build/volume"
 mountpoint="$build/mounted"
 layout_image="$build/layout.dmg"
 app="$volume/$app_title.app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/dist" "$(dirname "$output")"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Resources/dist" "$(dirname "$output")"
 cp "$repository/manager/Info.plist" "$app/Contents/"
 cp "$repository/dist/plugin-index.json" "$app/Contents/Resources/dist/"
 for name in DaFenQi-macOS.zip smart-beat-macos.zip srt-to-plain-text.zip srt-subtitle-style-presets.zip subtitle-search-macos.zip; do
     cp "$repository/dist/$name" "$app/Contents/Resources/dist/"
 done
 /usr/bin/swiftc -target arm64-apple-macos13.0 -swift-version 5 -O -module-cache-path "$build/module-cache" \
-    "$repository/manager/PluginStore.swift" "$repository/manager/Manager.swift" -o "$app/Contents/MacOS/dafenqi-manager"
+    "$repository/manager/PluginStore.swift" "$repository/manager/SelfUpdate.swift" \
+    "$repository/manager/Manager.swift" -o "$app/Contents/MacOS/dafenqi-manager"
+/usr/bin/swiftc -target arm64-apple-macos13.0 -swift-version 5 -O -module-cache-path "$build/module-cache" \
+    "$repository/manager/PluginStore.swift" "$repository/manager/SelfUpdate.swift" \
+    "$repository/manager/SelfUpdateInstaller.swift" -o "$app/Contents/Helpers/install-manager-update"
 /usr/bin/swiftc -module-cache-path "$build/module-cache" "$repository/manager/Icon.swift" -o "$build/make-icon"
 "$build/make-icon" "$build/AppIcon.png"
 iconset="$build/AppIcon.iconset"
@@ -33,8 +37,9 @@ for size in 16 32 128 256 512; do
     /usr/bin/sips -z "$((size * 2))" "$((size * 2))" "$build/AppIcon.png" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
 done
 /usr/bin/iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"
+/usr/bin/codesign --force --sign - "$app/Contents/Helpers/install-manager-update"
 /usr/bin/codesign --force --sign - "$app"
-/usr/bin/codesign --verify --strict "$app"
+/usr/bin/codesign --verify --deep --strict "$app"
 ln -s /Applications "$volume/Applications"
 mkdir "$mountpoint"
 /usr/bin/hdiutil create -format UDRW -volname "$app_title" -srcfolder "$volume" "$layout_image"
