@@ -178,6 +178,7 @@ final class Manager: ObservableObject {
         status = removing ? "正在卸载「\(plugin.name)」…" : "正在安装「\(plugin.name)」。首次运行可能需要下载模型。"
         defer {
             activityID = nil
+            progress = nil
             active = nil
             refreshLocal()
         }
@@ -203,17 +204,13 @@ final class Manager: ObservableObject {
                 }
             }.value
             if removing {
-                progress = nil
                 status = "已卸载「\(plugin.name)」。重启达芬奇后菜单会更新。"
             } else if log.contains("音乐标签模型尚未下载完整") {
-                progress = InstallProgress(label: "音乐标签模型待续传", fraction: progress?.fraction ?? 0.66)
                 status = "已安装「\(plugin.name)」。标签模型可通过「重新安装」续传。"
             } else {
-                progress = InstallProgress(label: "安装完成", fraction: 1)
                 status = "已安装「\(plugin.name)」。重启达芬奇后可从「工作区 → 脚本」打开。"
             }
         } catch {
-            progress = nil
             log = error.localizedDescription
             status = "「\(plugin.name)」操作未完成。查看安装日志可了解原因。"
         }
