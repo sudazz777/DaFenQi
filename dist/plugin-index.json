@@ -73,18 +73,19 @@
     {
       "id": "subtitle-search",
       "name": "字幕检索",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "entry": "字幕检索.lua",
       "package": "subtitle-search-macos.zip",
       "runtime": "host-lua",
       "install": "一键安装.command",
       "uninstall": "一键卸载.command",
       "previousEntryVersions": {
-        "e30232c4396d2a5eb4e30ffae12768656b6ffd47e5ded21dff874dd7b06c3107": "1.0.0"
+        "e30232c4396d2a5eb4e30ffae12768656b6ffd47e5ded21dff874dd7b06c3107": "1.0.0",
+        "31cfee3a764a237371a583717a4d887d4c3a65157098eaff71fa87f910c8b983": "1.0.1"
       },
-      "sha256": "e67006ef9132a07e3cf176ea505c9128603ecf9ab49e8ff9ccb68511370d4bb4",
-      "packageBytes": 13658,
-      "entrySha256": "31cfee3a764a237371a583717a4d887d4c3a65157098eaff71fa87f910c8b983"
+      "sha256": "d821af2fff4d6042b132a6c5bb1367a62e8d32bef363d6a3ed3438b8f17187e4",
+      "packageBytes": 13844,
+      "entrySha256": "0d6982e1b7b697ac2aab9d694108f9759084b7690fcfc7b21cc7d8b345da517c"
     }
   ]
 }
