@@ -1,4 +1,4 @@
--- DaFenQi Plugin Version: 1.1.2
+-- DaFenQi Plugin Version: 1.1.3
 local title = '智能踩点助手'
 local app = rawget(_G, 'resolve') or bmd.scriptapp('Resolve')
 local manager = assert(app:GetProjectManager(), '无法连接达芬奇。')
@@ -40,9 +40,11 @@ local function context_line()
         .. (timeline and timeline:GetName() or '—')
 end
 
+-- Reserve the footer before the first show so macOS does not resize the window while painting it.
+local windowHeight = 380
 local window = dispatcher:AddWindow({
-    ID = windowID, WindowTitle = title, Geometry = {160, 160, 570, 330},
-    MinimumSize = {540, 290}, StyleSheet = theme,
+    ID = windowID, WindowTitle = title, Geometry = {160, 160, 570, windowHeight},
+    MinimumSize = {540, windowHeight}, StyleSheet = theme,
     WindowFlags = {Tool = true, WindowTitleHint = true, WindowCloseButtonHint = true},
     Events = {Close = true},
 }, ui:VGroup{Spacing = 10,
@@ -73,7 +75,7 @@ local window = dispatcher:AddWindow({
 window:SetAttribute('WA_QuitOnClose', false)
 local items = window:GetItems()
 local modeButtons = {'AllBeats', 'OddBeats', 'EvenBeats', 'ClickAudio'}
-local selectedMode = 0
+local selectedMode = 1
 local source, beats, regular, bpm, target
 local busy = false
 
