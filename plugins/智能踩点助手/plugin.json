@@ -1,7 +1,7 @@
 {
   "id": "smart-beat",
   "name": "智能踩点助手",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "entry": "智能踩点助手.lua",
   "package": "smart-beat-macos.zip",
   "runtime": "host-lua",

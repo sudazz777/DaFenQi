@@ -1,4 +1,4 @@
--- DaFenQi Plugin Version: 1.1.1
+-- DaFenQi Plugin Version: 1.1.2
 local title = '智能踩点助手'
 local app = rawget(_G, 'resolve') or bmd.scriptapp('Resolve')
 local manager = assert(app:GetProjectManager(), '无法连接达芬奇。')
@@ -16,11 +16,11 @@ local dispatcher = bmd.UIDispatcher(ui)
 local theme = [[
     QWidget {background:#1b1e24;color:#e6e9ef;font-size:13px;}
     QLabel {background:transparent;}
-    QPushButton, QComboBox {background:#303746;border:1px solid #475064;border-radius:5px;
+    QPushButton {background:#303746;border:1px solid #475064;border-radius:5px;
         padding:6px 8px;min-height:20px;}
-    QPushButton:hover, QComboBox:hover {border-color:#78a4c9;}
-    QPushButton:disabled, QComboBox:disabled {color:#747e8e;background:#262b35;border-color:#353c4a;}
-    QComboBox QAbstractItemView {background:#292f3a;color:#edf1f7;selection-background-color:#3b6281;}
+    QPushButton:hover {border-color:#78a4c9;}
+    QPushButton:checked {background:#644e91;border-color:#a590ce;color:white;font-weight:600;}
+    QPushButton:disabled {color:#747e8e;background:#262b35;border-color:#353c4a;}
     QCheckBox {spacing:8px;}
 ]]
 local primary = [[QPushButton {background:#644e91;border:1px solid #9077bf;
@@ -55,11 +55,13 @@ local window = dispatcher:AddWindow({
         ui:Button{ID = 'DetectTimeline', Text = '识别时间线', StyleSheet = primary, Weight = 1},
         ui:Button{ID = 'Choose', Text = '选择音乐文件', Weight = 0},
     },
-    ui:ComboBox{ID = 'Mode', Weight = 0},
-    ui:HGroup{Weight = 0,
-        ui:CheckBox{ID = 'Regular', Text = '假定拍子无变化', Checked = true},
-        ui:CheckBox{ID = 'Late', Text = '标记比拍子晚一帧', Checked = true},
+    ui:HGroup{Spacing = 6, Weight = 0,
+        ui:Button{ID = 'AllBeats', Text = '全部拍点', Checkable = true, Weight = 1},
+        ui:Button{ID = 'OddBeats', Text = '拍子Ⅰ', Checkable = true, Weight = 1},
+        ui:Button{ID = 'EvenBeats', Text = '拍子Ⅱ', Checkable = true, Weight = 1},
+        ui:Button{ID = 'ClickAudio', Text = '拍子音频', Checkable = true, Weight = 1},
     },
+    ui:CheckBox{ID = 'Regular', Text = '假定拍子无变化', Checked = true, Weight = 0},
     ui:Label{ID = 'Stats', Text = 'BPM —     ·     拍点 —',
         StyleSheet = 'color:#a5d4ef;font-size:14px;font-weight:600;', Weight = 0},
     ui:VGap{0, 1},
@@ -70,10 +72,8 @@ local window = dispatcher:AddWindow({
 })
 window:SetAttribute('WA_QuitOnClose', false)
 local items = window:GetItems()
-for _, mode in ipairs({'在音频上踩拍子Ⅰ和Ⅱ', '在音频上踩拍子Ⅰ', '在音频上踩拍子Ⅱ', '创建音频拍子'}) do
-    items.Mode:AddItem(mode)
-end
-
+local modeButtons = {'AllBeats', 'OddBeats', 'EvenBeats', 'ClickAudio'}
+local selectedMode = 0
 local source, beats, regular, bpm, target
 local busy = false
 
@@ -107,10 +107,12 @@ local function update()
     items.Choose.Enabled = not busy
     items.DetectTimeline.Enabled = not busy
     items.Create.Enabled = not busy and beats ~= nil
-    items.Mode.Enabled = not busy
+    for index, id in ipairs(modeButtons) do
+        items[id].Enabled = not busy
+        items[id].Checked = selectedMode == index - 1
+    end
     items.Regular.Enabled = not busy
-    items.Late.Enabled = not busy and items.Mode.CurrentIndex ~= 3
-    items.Create.Text = items.Mode.CurrentIndex == 3 and '导出拍子音频' or '创建标记'
+    items.Create.Text = selectedMode == 3 and '导出拍子音频' or '创建标记'
     local list = items.Regular.Checked and regular or beats
     items.Stats.Text = bpm and string.format('BPM %.1f     ·     拍点 %d', bpm, #audible_beats(list))
         or 'BPM —     ·     拍点 —'
@@ -133,7 +135,7 @@ local function write_markers(list, mode)
                 if media and media:GetClipProperty('File Path') == source
                     and (not target or clip:GetUniqueId() == target.clip) then
                     local left, duration = clip_range(clip, fps)
-                    plan[#plan + 1] = {clip = clip, marks = tools.plan(list, fps, left, duration, mode, items.Late.Checked)}
+                    plan[#plan + 1] = {clip = clip, marks = tools.plan(list, fps, left, duration, mode)}
                 end
             end
         end
@@ -227,7 +229,7 @@ end
 
 function window.On.Create.Clicked()
     if busy or not beats then return end
-    local mode = items.Mode.CurrentIndex
+    local mode = selectedMode
     local list = items.Regular.Checked and regular or beats
     busy = true
     update()
@@ -258,7 +260,13 @@ function window.On.Create.Clicked()
     update()
 end
 
-window.On.Mode.CurrentIndexChanged = update
+for index, id in ipairs(modeButtons) do
+    local mode = index - 1
+    window.On[id].Clicked = function()
+        selectedMode = mode
+        update()
+    end
+end
 window.On.Regular.Toggled = update
 window.On[windowID].Close = function() dispatcher:ExitLoop() end
 update()

@@ -63,11 +63,11 @@ end
 
 local colors = {'Blue', 'Cyan', 'Green', 'Yellow', 'Red', 'Pink', 'Purple', 'Fuchsia'}
 
-function M.plan(beats, fps, left, duration, mode, late)
+function M.plan(beats, fps, left, duration, mode)
     local result, used = {}, {}
     for index, beat in ipairs(beats) do
         if mode == 0 or (index - 1) % 2 == mode - 1 then
-            local frame = math.floor(beat * fps + 0.5) + (late and 1 or 0)
+            local frame = math.floor(beat * fps + 0.5)
             if frame >= left and frame < left + duration and not used[frame] then
                 used[frame] = true
                 result[#result + 1] = {frame = frame, color = colors[(index - 1) % #colors + 1], index = index}
