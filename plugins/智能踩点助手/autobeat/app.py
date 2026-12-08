@@ -21,7 +21,8 @@ from .analysis import DRUM_CHECKPOINT, ROOT
 from .catalog import CATEGORIES
 from .macos import follow_resolve_window, hide_dock_icon
 from .resolve import (
-    COLOR_NAMES, DEFAULT_COLORS, KIND_LABELS, ResolveError, connect, detection_clip, edit_markers, nodes_by_frame,
+    COLOR_NAMES, DEFAULT_COLORS, KIND_LABELS, ResolveError, color_by_section, connect, detection_clip,
+    edit_markers, nodes_by_frame,
 )
 
 APP_NAME = "智能踩点助手"
@@ -96,6 +97,7 @@ class Window(W.QMainWindow):
         self.nodes = []
         self.bpm = None
         self.detected = None
+        self.analysis_mode = None
         self.music_details = {}
         self.selected_node = None
         self.closing = False
@@ -131,7 +133,7 @@ class Window(W.QMainWindow):
 
         self.identify = self.button("识别时间线", self.detect_now)
         self.identify.setObjectName("identifyTimeline")
-        self.identify.setToolTip("识别达芬奇时间线选中的音乐，检测节拍和中文标签。")
+        self.identify.setToolTip("检测达芬奇时间线选中音乐的拍点。")
         control_layout.addWidget(self.identify)
         self.cancel = self.button("取消检测", self.cancel_process)
         control_layout.addWidget(self.cancel)
@@ -147,6 +149,7 @@ class Window(W.QMainWindow):
             self.mode.model().item(2).setToolTip("运行安装程序并选择安装 Demucs 后启用。")
         saved = self.mode.findData(self.settings.value("mode", "quick"))
         self.mode.setCurrentIndex(saved if saved in (0, 1) or (saved == 2 and model_ready) else 0)
+        self.mode.setToolTip("快速检测输出小节重拍、普通节拍和节奏转折。智能和高精度检测额外输出低频鼓点和辅助瞬态。")
         form.addRow("检测模式", self.mode)
         self.sensitivity = self.levels(SENSITIVITY_LEVELS, self.settings.value("sensitivity", 55, int))
         self.density = self.levels(DENSITY_LEVELS, self.settings.value("density", 68, int))
@@ -155,10 +158,16 @@ class Window(W.QMainWindow):
         form.addRow("鼓点灵敏度", self.sensitivity)
         form.addRow("标记密度", self.density)
         form.addRow("节拍偏移", self.offset)
+        self.color_mode = W.QComboBox()
+        self.color_mode.addItem("按歌曲节奏分段", "sections")
+        self.color_mode.addItem("按拍点类型", "types")
+        self.color_mode.setCurrentIndex(max(0, self.color_mode.findData(self.settings.value("colorMode", "sections"))))
+        self.color_mode.setToolTip("按歌曲节奏分段时，同一段里的拍点同色。每遇到一个节奏转折就换一种颜色。")
+        form.addRow("标记配色", self.color_mode)
         control_layout.addLayout(form)
-        for setting in (self.sensitivity, self.density, self.offset):
+        for setting in (self.sensitivity, self.density, self.offset, self.color_mode):
             setting.currentIndexChanged.connect(self.redraw_nodes)
-        control_layout.addWidget(W.QLabel("节拍类型与标记颜色"))
+        control_layout.addWidget(W.QLabel("节拍类型"))
         self.filters = {}
         self.colors = {}
         for kind in ("downbeat", "beat", "turn", "kick", "transient"):
@@ -308,6 +317,7 @@ class Window(W.QMainWindow):
         self.player.errorOccurred.connect(self.playback_error)
         self.player.playbackStateChanged.connect(self.update_controls)
         self.player.mediaStatusChanged.connect(self.update_controls)
+        self.mode.currentIndexChanged.connect(self.update_controls)
         self.redraw_nodes()
         C.QTimer.singleShot(0, self.load_context)
 
@@ -345,6 +355,14 @@ class Window(W.QMainWindow):
         self.identify.setEnabled(idle)
         self.drag.setMovable(idle)
         self.mode.setEnabled(idle)
+        self.color_mode.setEnabled(idle)
+        by_type = self.color_mode.currentData() == "types"
+        for color in self.colors.values():
+            color.setVisible(by_type)
+        detailed = (self.analysis_mode or self.mode.currentData()) != "quick"
+        for kind in ("kick", "transient"):
+            self.filters[kind].setEnabled(detailed)
+            self.colors[kind].setEnabled(detailed)
         self.cancel.setVisible(self.process is not None)
         self.cancel.setEnabled(self.process is not None and not self.cancelled)
         for button in (self.zoom_in, self.zoom_out, self.fit):
@@ -419,6 +437,7 @@ class Window(W.QMainWindow):
         self.nodes.clear()
         self.bpm = None
         self.detected = None
+        self.analysis_mode = None
         self.music_details = {}
         self.selected_node = None
         self.wave.setData([], [])
@@ -454,7 +473,7 @@ class Window(W.QMainWindow):
         process.errorOccurred.connect(lambda reason: self.process_error(process, mode, reason))
         process.start()
         self.message("正在解码选中片段并生成波形…" if mode == "waveform"
-                     else f"正在运行{MODE_NAMES[mode]}并识别音乐标签…")
+                     else f"正在运行{MODE_NAMES[mode]}…")
         self.update_controls()
 
     def detect_now(self):
@@ -525,6 +544,7 @@ class Window(W.QMainWindow):
             for node in manual:
                 self.nodes.append({**node, "id": len(self.nodes) + 1})
             self.bpm, self.detected = data["bpm"], data["model_beats"]
+            self.analysis_mode = mode
             self.music_details = {
                 "key": data.get("music", {}).get("key"),
                 "beats_per_bar": data.get("beats_per_bar"),
@@ -541,8 +561,8 @@ class Window(W.QMainWindow):
         tags = self.music_details.get("tags", {})
         status = self.music_details.get("tag_status")
         message = {
-            None: "检测后显示曲风、情绪和乐器标签。",
-            "missing": "音乐标签模型未安装。重新运行一键安装后可识别曲风、情绪和乐器。",
+            "quick": "快速检测已生成拍点。曲风、情绪和乐器标签可在智能或高精度检测中使用。",
+            "missing": "音乐标签是可选组件。安装时使用 --tags 添加曲风、情绪和乐器识别。",
             "failed": "音乐标签未能识别，可重新检测。",
         }.get(status, "")
         self.tag_status.setText(message)
@@ -587,7 +607,10 @@ class Window(W.QMainWindow):
                     continue
             last[kind] = position
             result.append({**node, "time": position})
-        return sorted(nodes_by_frame(self.ref, result).values(), key=lambda node: node["time"])
+        visible = nodes_by_frame(self.ref, result)
+        if self.color_mode.currentData() == "sections":
+            return color_by_section(self.ref, visible, self.nodes, offset)
+        return sorted(visible.values(), key=lambda node: node["time"])
 
     def redraw_nodes(self, *_):
         displayed = self.preview_nodes()
@@ -601,7 +624,7 @@ class Window(W.QMainWindow):
             spots.append(dict(pos=(node["time"], LANES[key]), data=node["id"],
                               size=12 if selected else 8,
                               symbol="d" if key in {"downbeat", "turn"} else "o",
-                              brush=pg.mkBrush(COLORS[self.colors[key].currentData()]),
+                              brush=pg.mkBrush(COLORS[node.get("color") or self.colors[key].currentData()]),
                               pen=pg.mkPen("#f2f7fc" if selected else "#171c24", width=1)))
         self.scatter.setData(spots)
         self.drag.setVisible(chosen is not None)
@@ -771,6 +794,7 @@ class Window(W.QMainWindow):
                 process.waitForFinished(1000)
         self.player.stop()
         self.settings.setValue("mode", self.mode.currentData())
+        self.settings.setValue("colorMode", self.color_mode.currentData())
         self.settings.setValue("sensitivity", self.sensitivity.currentData())
         self.settings.setValue("density", self.density.currentData())
         self.settings.setValue("offsetFrames", self.offset.currentData())

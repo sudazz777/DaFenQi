@@ -20,7 +20,8 @@ def build(output):
     launcher = PLUGIN / "智能踩点助手.py"
     files = [(launcher.name, launcher)]
     files.extend((name, PLUGIN / name) for name in (
-        "README.md", "requirements.txt", "requirements-demucs.txt", "一键安装.command", "一键卸载.command",
+        "README.md", "requirements.txt", "requirements-tags.txt", "requirements-demucs.txt",
+        "一键安装.command", "一键卸载.command",
         "launcher/Info.plist", "launcher/start.py",
     ))
     files.extend((f"autobeat/{path.name}", path) for path in sorted(MODULE.iterdir())

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import os
+from bisect import bisect_right
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -17,6 +18,8 @@ COLOR_NAMES = (
 )
 KIND_LABELS = {"downbeat": "小节重拍", "kick": "低频鼓点", "beat": "普通节拍", "transient": "辅助瞬态", "turn": "节奏转折"}
 DEFAULT_COLORS = {"downbeat": "Red", "kick": "Cyan", "beat": "Blue", "transient": "Fuchsia", "turn": "Yellow"}
+SECTION_COLORS = ("Blue", "Yellow", "Purple", "Green", "Red", "Cyan", "Pink", "Sand",
+                  "Rose", "Mint", "Fuchsia", "Lemon", "Sky", "Cocoa", "Lavender", "Cream")
 PRIORITY = {"transient": 1, "beat": 2, "kick": 3, "downbeat": 4, "turn": 5}
 TAG = "AutoBeatPY:v1"
 NOTE = "AutoBeat 智能踩点助手"
@@ -155,11 +158,22 @@ def nodes_by_frame(reference: ClipRef, nodes: Iterable[dict]) -> dict[int, dict]
     return chosen
 
 
+def color_by_section(reference: ClipRef, visible: dict[int, dict], nodes: Iterable[dict], offset: float):
+    """Start the next color at each detected turn, including turns hidden from the preview."""
+    first_frame = reference.frame(0)
+    boundaries = sorted({
+        frame for node in nodes if node["kind"] == "turn"
+        if (frame := reference.frame(float(node["time"]) + offset)) is not None and frame != first_frame
+    })
+    return [{**node, "color": SECTION_COLORS[bisect_right(boundaries, frame) % len(SECTION_COLORS)]}
+            for frame, node in sorted(visible.items())]
+
+
 def planned_markers(reference: ClipRef, nodes: Iterable[dict], colors: dict[str, str]) -> dict[float, Marker]:
     result = {}
     for frame, node in nodes_by_frame(reference, nodes).items():
         kind = node["kind"]
-        color = colors[kind]
+        color = node.get("color") or colors[kind]
         if color not in COLOR_NAMES:
             raise ResolveError("标记颜色不受达芬奇支持。")
         result[float(frame)] = Marker(color, KIND_LABELS[kind], NOTE, 1, f"{TAG}:{frame}:{kind}")

@@ -23,7 +23,15 @@ readonly drum_file="955717e8-8726e21a.th"
 [[ "$(uname -s)" == Darwin && "$(uname -m)" == arm64 ]] || {
     echo '请在原生 Apple Silicon macOS 终端运行此安装程序。'; exit 1;
 }
-[[ $# -le 1 && ( $# -eq 0 || "$1" == --demucs ) ]] || exit 2
+install_tags=0
+install_demucs=0
+for option in "$@"; do
+    case "$option" in
+        --tags) install_tags=1 ;;
+        --demucs) install_demucs=1 ;;
+        *) echo '用法：一键安装.command [--tags] [--demucs]' >&2; exit 2 ;;
+    esac
+done
 [[ -f "$source_launcher" && -f 下载组件.sh && -f dafenqi_shared/__init__.py && -f autobeat/app.py && -f autobeat/icon.png && -f autobeat/checkmark.png && -f requirements.txt ]] || {
     echo '请先完整解压安装包。'; exit 1;
 }
@@ -90,10 +98,11 @@ package_python="$runtime/.venv/bin/python"
 echo '正在创建虚拟环境或复用已有环境…'
 if [[ ! -x "$package_python" ]]; then "$uv" venv --python "$base_python" "$runtime/.venv"; fi
 
-requirements="$package_dir/requirements.txt"
-if [[ "${1:-}" == --demucs ]]; then requirements="$package_dir/requirements-demucs.txt"; fi
+requirements=(-r "$package_dir/requirements.txt")
+if (( install_demucs )); then requirements=(-r "$package_dir/requirements-demucs.txt"); fi
+if (( install_tags )); then requirements+=(-r "$package_dir/requirements-tags.txt"); fi
 echo '正在安装运行依赖…'
-"$uv" pip install --python "$package_python" -r "$requirements"
+"$uv" pip install --python "$package_python" "${requirements[@]}"
 echo '校验本地模型…'
 download "$model_mirror" "$model_sha" "$autob_dir/models/final0.ckpt" 600 "$model_url"
 install_catalog() {
@@ -112,7 +121,7 @@ vocab.json ed19656ea1707df69134c4af35c8ceda2cc9860bf2c3495026153a133670ab5e
 pytorch_model.bin 314eb00cce6ad68d25237b8446b659ccdb136ed4672c1bca470f142f72455026
 CLAP_FILES
 }
-if [[ "${1:-}" == --demucs ]]; then
+if (( install_demucs )); then
     mkdir -p "$autob_dir/models/demucs"
     download "https://dl.fbaipublicfiles.com/demucs/hybrid_transformer/$drum_file" \
         "$drum_sha" "$autob_dir/models/demucs/$drum_file"
@@ -129,14 +138,15 @@ cp "$package_dir/launcher/start.py" "$temporary/app/start.py"
 cp -cL "$package_python" "$bundle/MacOS/AutoBeat" || cp -L "$package_python" "$bundle/MacOS/AutoBeat"
 ln -s "$runtime/.venv/pyvenv.cfg" "$bundle/pyvenv.cfg"
 ln -s "$runtime/.venv/lib" "$bundle/lib"
-"$bundle/MacOS/AutoBeat" -E -B - "$temporary/app" <<'PY'
+"$bundle/MacOS/AutoBeat" -E -B - "$temporary/app" "$install_tags" <<'PY'
 import sys
 sys.path.insert(0, sys.argv[1])
 from autobeat.app import Window
 from beat_this.inference import Audio2Beats
-from transformers import ClapModel, ClapProcessor
 import librosa, imageio_ffmpeg
 assert imageio_ffmpeg.get_ffmpeg_exe()
+if sys.argv[2] == "1":
+    from transformers import ClapModel, ClapProcessor
 PY
 mkdir -p "$launcher_dir"
 if [[ -d "$runtime/app" ]]; then mv "$runtime/app" "$temporary/prior_app"; fi
@@ -168,10 +178,12 @@ if [[ -f "$previous_launcher" && ! -L "$previous_launcher" &&
 fi
 echo '智能踩点助手基础功能已安装。'
 printf '已核对脚本入口 %s\n' "$launcher"
-echo '准备音乐标签模型…'
-if install_catalog; then
-    echo '音乐标签模型已就绪。'
-else
-    echo '音乐标签模型尚未下载完整。踩点功能可用，重新运行安装可接着下载标签模型。'
+if (( install_tags )); then
+    echo '准备音乐标签模型…'
+    if install_catalog; then
+        echo '音乐标签模型已就绪。'
+    else
+        echo '音乐标签模型尚未下载完整。踩点功能可用，使用 --tags 重新运行安装可接着下载标签模型。'
+    fi
 fi
 echo '请重启达芬奇，再从「工作区 → 脚本 → 智能踩点助手」打开。'

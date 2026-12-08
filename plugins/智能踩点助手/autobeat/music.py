@@ -32,6 +32,38 @@ def beats_per_bar(beats, downbeats):
     return None
 
 
+def deduplicate_downbeats(nodes, bpm, meter):
+    """Keep one automatic downbeat per close cluster, weighted by the neighboring bars."""
+    gap = min(0.30, 0.60 * 60.0 / bpm) if bpm and bpm > 0 else 0.12
+    times = sorted({node["time"] for node in nodes if node["kind"] == "downbeat" and not node.get("manual")})
+    clusters = []
+    for time in times:
+        if clusters and time - clusters[-1][0] < gap:
+            clusters[-1].append(time)
+        else:
+            clusters.append([time])
+
+    bar = 60.0 * meter / bpm if bpm and bpm > 0 and meter and meter > 1 else None
+    dropped = set()
+    for index, cluster in enumerate(clusters):
+        if len(cluster) == 1:
+            continue
+        neighbors = clusters[max(0, index - 1):index] + clusters[index + 1:index + 2]
+        anchors = [group[0] for group in neighbors if len(group) == 1]
+
+        def timing_error(time):
+            if bar is None:
+                return 0.0
+            distances = [abs(time - anchor) for anchor in anchors]
+            return round(sum(abs(distance - max(1, round(distance / bar)) * bar)
+                             for distance in distances), 9)
+
+        keep = min(cluster, key=timing_error)
+        dropped.update(time for time in cluster if time != keep)
+    return [node for node in nodes if node.get("manual") or node["kind"] not in ("downbeat", "turn")
+            or node["time"] not in dropped]
+
+
 def tagged_genre(probe: str) -> str:
     match = re.search(r"^[ \t]+genre[ \t]*:[ \t]*(.+)$", probe, flags=re.IGNORECASE | re.MULTILINE)
     if not match:

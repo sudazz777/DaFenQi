@@ -16,7 +16,7 @@ from pathlib import Path
 from dafenqi_shared.resources import model_root, support_root
 
 from .catalog import MODEL_DIRECTORY, classify_audio, metadata_genres
-from .music import beats_per_bar, estimate_audio_key, tagged_genre
+from .music import beats_per_bar, deduplicate_downbeats, estimate_audio_key, tagged_genre
 
 ROOT = support_root("AutoBeat", "AUTOBEAT_HOME")
 ENGINE_VERSION = 5
@@ -366,7 +366,13 @@ def run(spec, mode):
     result = {"audio": str(audio), "waveform": str(waveform)}
     if mode != "waveform":
         result.update(analyze(audio, folder, mode, Path(spec["path"])))
-        result.update(music_catalog(audio, folder, result.get("music", {}).get("genre", "")))
+        clean = deduplicate_downbeats(result["nodes"], result["bpm"], result.get("beats_per_bar"))
+        result["nodes"] = [{**node, "id": index} for index, node in enumerate(clean, 1)]
+        result["model_beats"] = sum(node["kind"] in ("beat", "downbeat") for node in result["nodes"])
+        if mode == "quick":
+            result["catalog_status"] = "quick"
+        else:
+            result.update(music_catalog(audio, folder, result.get("music", {}).get("genre", "")))
     verify_source(spec)
     evict(folder)
     return result
