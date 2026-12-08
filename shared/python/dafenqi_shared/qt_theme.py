@@ -7,7 +7,6 @@ QLabel#title {font-size:23px;font-weight:700;}
 QLabel#context, QLabel#muted {color:#abb4c5;}
 QLabel#status {background:#242c39;border:1px solid #3b4659;border-radius:6px;padding:8px;}
 QLabel#stat {color:#a5d4ef;font-size:14px;font-weight:600;}
-QLabel#catalogTag {background:#30384a;border:1px solid #44526a;border-radius:8px;padding:3px 8px;color:#e7edf7;}
 QFrame#sidebar {background:#232731;border:1px solid #363c47;border-radius:7px;}
 QFrame#sidebar QLabel, QFrame#sidebar QCheckBox {background:transparent;}
 QFrame#sidebar QCheckBox {spacing:8px;}

@@ -1,8 +1,6 @@
-"""Estimate tonal and rhythmic search descriptors from the selected audio."""
+"""Estimate tonal and rhythmic descriptors from the selected audio."""
 
 from __future__ import annotations
-
-import re
 
 # Krumhansl–Kessler profiles in C, transposed below to score all 24 keys.
 MAJOR_PROFILE = (6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88)
@@ -60,18 +58,8 @@ def deduplicate_downbeats(nodes, bpm, meter):
 
         keep = min(cluster, key=timing_error)
         dropped.update(time for time in cluster if time != keep)
-    return [node for node in nodes if node.get("manual") or node["kind"] not in ("downbeat", "turn")
+    return [node for node in nodes if node.get("manual") or node["kind"] != "downbeat"
             or node["time"] not in dropped]
-
-
-def tagged_genre(probe: str) -> str:
-    match = re.search(r"^[ \t]+genre[ \t]*:[ \t]*(.+)$", probe, flags=re.IGNORECASE | re.MULTILINE)
-    if not match:
-        return ""
-    genre = " ".join("".join(char for char in match[1] if char.isprintable()).split())[:64]
-    if genre.casefold() in {"other", "unknown", "none", "未分类", "未知", "其他"} or genre.isdecimal():
-        return ""
-    return genre
 
 
 def estimate_key(chroma_groups):

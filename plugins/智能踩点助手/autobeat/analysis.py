@@ -1,4 +1,4 @@
-"""Local FFmpeg decoding, model inference, onset fusion and an on-disk clip cache."""
+"""Local FFmpeg decoding, quick beat detection and an on-disk clip cache."""
 
 from __future__ import annotations
 
@@ -15,16 +15,13 @@ from pathlib import Path
 
 from dafenqi_shared.resources import model_root, support_root
 
-from .catalog import MODEL_DIRECTORY, classify_audio, metadata_genres
-from .music import beats_per_bar, deduplicate_downbeats, estimate_audio_key, tagged_genre
+from .music import beats_per_bar, deduplicate_downbeats, estimate_audio_key
 
 ROOT = support_root("AutoBeat", "AUTOBEAT_HOME")
-ENGINE_VERSION = 5
+ENGINE_VERSION = 6
 SAMPLE_RATE = 44100
 MODEL = "final0.ckpt"
 MODEL_SHA256 = "8c328b45f59d8dd3dff219253ff6a8d6482be57d0133a29140e2febbf8eb8331"
-DRUM_CHECKPOINT = "955717e8-8726e21a.th"
-DRUM_SHA256 = "8726e21a993978c7ba086d3872e7608d7d5bfca646ca4aca459ffda844faa8b4"
 MAX_CACHE_BYTES = 3 * 1024**3
 _active_process = None
 
@@ -150,143 +147,36 @@ def model_path() -> Path:
     return path
 
 
-def separate_drums(samples, sample_rate):
-    import torch
-    from demucs.apply import apply_model
-    from demucs.states import load_model
-
-    root = model_root(ROOT) / "demucs"
-    weights = root / DRUM_CHECKPOINT
-    if not weights.is_file():
-        raise RuntimeError("未安装高精度模式的 Demucs 鼓声模型。")
-    with weights.open("rb") as file:
-        if hashlib.file_digest(file, "sha256").hexdigest() != DRUM_SHA256:
-            raise RuntimeError("Demucs 模型校验失败。")
-    # This release stores model classes alongside the weights. Only load the pinned official file.
-    model = load_model(torch.load(weights, map_location="cpu", weights_only=False)).eval()
-    if model.samplerate != sample_rate:
-        raise RuntimeError("鼓声模型采样率与预览音频不匹配。")
-    mixed = torch.from_numpy(samples.T.copy())
-    mono = mixed.mean(0)
-    mean = mono.mean()
-    std = mono.std().clamp_min(1e-7)
-    with torch.inference_mode():
-        sources = apply_model(model, ((mixed - mean) / std)[None], device="cpu",
-                              shifts=0, split=True, overlap=0.25, progress=False)
-        return ((sources[0, model.sources.index("drums")].mean(0) * std) + mean).numpy()
-
-
-def normalize(values):
+def build_nodes(beats, downbeats, samples, sr):
     import numpy as np
 
-    positive = values[values > 0]
-    if not positive.size:
-        return np.zeros_like(values)
-    scale = max(float(np.percentile(positive, 95)), 1e-8)
-    return np.clip(values / scale, 0, 1.6)
-
-
-def onsets(mono, drum, sr):
-    import librosa
-    import numpy as np
-    from scipy.signal import butter, find_peaks, sosfiltfilt
-
-    hop = 220
-    flux = librosa.onset.onset_strength(y=mono, sr=sr, hop_length=hop, n_fft=1024, center=True)
-    flux = normalize(flux)
-    broad = find_peaks(flux, height=0.22, prominence=0.20, distance=13)[0]
-    low = sosfiltfilt(butter(3, [34, 148], "bandpass", fs=sr, output="sos"), drum).astype(np.float32)
-    length = len(low) - len(low) % hop
-    if length < hop * 6:
-        return [], []
-    low_energy = np.sqrt(np.mean(low[:length].reshape(-1, hop) ** 2, axis=1))
-    main_energy = np.sqrt(np.mean(drum[:length].reshape(-1, hop) ** 2, axis=1))
-    typical_low = max(float(np.percentile(low_energy, 92)), 1e-5)
-    rise = np.maximum(0, np.diff(low_energy, prepend=low_energy[0]))
-    low_change = np.clip(rise / (typical_low * 0.17), 0, 1.6)
-    ratio = low_energy / (main_energy + 1e-6)
-    band_score = low_change * np.clip(ratio * 1.4, 0.0, 1.0) * np.clip(low_energy / (typical_low * 0.45), 0, 1)
-    low_peaks = find_peaks(band_score, height=0.19, prominence=0.14, distance=17)[0]
-
-    def sharp_time(index, scores):
-        first = max(0, index - 3)
-        floor = scores[index] * 0.28
-        while first < index and scores[first] < floor:
-            first += 1
-        return float(first * hop / sr)
-
-    transients = [(sharp_time(int(i), flux), min(1.0, float(flux[i]))) for i in broad]
-    kicks = [(sharp_time(int(i), band_score), min(1.0, float(band_score[i]))) for i in low_peaks]
-    return transients, kicks
-
-
-def build_nodes(beats, downbeats, transients, kicks, samples, sr, duration):
-    import numpy as np
-
+    duration = len(samples) / sr
     beats = np.sort(np.unique(np.asarray(beats, dtype=float)))
     beats = beats[np.isfinite(beats) & (beats >= 0) & (beats < duration)]
     downbeats = np.asarray(downbeats, dtype=float)
     real_intervals = np.diff(beats)
     real_intervals = real_intervals[(real_intervals >= 0.18) & (real_intervals <= 2)]
     bpm = 60.0 / float(np.median(real_intervals)) if real_intervals.size else None
-    point_times = np.asarray([time for time, strength in transients if strength >= 0.55])
-    nodes = []
-
-    def add(time, kind, strength):
-        if 0 <= time < duration:
-            nodes.append({"id": len(nodes) + 1, "time": float(time), "kind": kind,
-                          "strength": float(strength), "manual": False})
-
-    def snap(time):
-        position = int(np.searchsorted(point_times, time))
-        relevant = point_times[max(0, position - 1):position + 1]
-        if len(relevant):
-            best = relevant[np.argmin(np.abs(relevant - time))]
-            if abs(best - time) <= 0.032:
-                return float(best)
-        return time
-
-    avg = np.mean(samples * samples, axis=1, dtype=np.float32)
-    block = max(1, sr // 100)
-    energy = np.cumsum(np.add.reduceat(avg, np.arange(0, len(avg), block)), dtype=np.float64)
-    energy = np.pad(energy, (1, 0))
-    for index, time in enumerate(beats):
-        bar = bool(np.any(np.abs(downbeats - time) < 0.043))
-        add(snap(time), "downbeat" if bar else "beat", 1)
-        if bar and index >= 4 and index + 4 < len(beats):
-            before, center, after = (min(len(energy) - 1, int(beats[i] * sr / block))
-                                      for i in (index - 4, index, index + 4))
-            past = (energy[center] - energy[before]) / max(1, center - before)
-            future = (energy[after] - energy[center]) / max(1, after - center)
-            tempo_before = np.median(np.diff(beats[index - 4:index + 1]))
-            tempo_after = np.median(np.diff(beats[index:index + 5]))
-            if max(past, future) > 0.006 * block and (max(past, future) > 3.4 * max(min(past, future), 1e-7)
-                    or abs(tempo_after - tempo_before) > 0.15 * max(tempo_before, tempo_after)):
-                add(snap(time), "turn", 0.9)
-    anchors = np.sort(np.concatenate((beats, [time for time, _ in kicks])))
-    for time, strength in transients:
-        idx = int(np.searchsorted(anchors, time))
-        nearest = anchors[max(0, idx - 1):idx + 1]
-        if not len(nearest) or np.min(np.abs(nearest - time)) >= 0.040:
-            add(time, "transient", strength)
-    for time, strength in kicks:
-        add(time, "kick", strength)
-    return bpm, len(beats), sorted(nodes, key=lambda node: node["time"])
+    # Normalize short RMS windows so sensitivity works consistently across track levels.
+    power = np.mean(samples * samples, axis=1, dtype=np.float32)
+    hop = max(1, sr // 100)
+    blocks = np.add.reduceat(power, np.arange(0, len(power), hop))
+    energy = np.concatenate(([0.0], np.cumsum(blocks, dtype=np.float64)))
+    centers = (beats * sr / hop).astype(int)
+    starts = np.maximum(centers - 3, 0)
+    ends = np.minimum(centers + 7, len(blocks))
+    rms = np.sqrt((energy[ends] - energy[starts]) / ((ends - starts) * hop))
+    reference = max(float(np.percentile(rms, 90)), 1e-8) if rms.size else 1.0
+    strengths = np.clip(rms / reference, 0, 1)
+    return bpm, [
+        {"time": float(time), "kind": "downbeat" if np.any(np.abs(downbeats - time) < 0.043) else "beat",
+         "strength": float(strength), "manual": False}
+        for time, strength in zip(beats, strengths)
+    ]
 
 
-def music_profile(mono, sr, source: Path, folder: Path):
-    path = folder / "music-profile.json"
-    if path.is_file():
-        return json.loads(path.read_text(encoding="utf-8"))
-    _, description = ffmpeg_call(["-protocol_whitelist", "file,pipe", "-i", str(source)])
-    profile = {"key": estimate_audio_key(mono, sr), "genre": tagged_genre(description)}
-    json_write(path, profile)
-    return profile
-
-
-def analyze(audio: Path, folder: Path, mode: str, source: Path):
-    model_version = MODEL_SHA256[:12] + (DRUM_SHA256[:12] if mode == "high" else "")
-    result_path = folder / f"{mode}-{model_version}.json"
+def analyze(audio: Path, folder: Path):
+    result_path = folder / f"quick-{MODEL_SHA256[:12]}.json"
     if result_path.is_file():
         return json.loads(result_path.read_text(encoding="utf-8"))
     import numpy as np
@@ -305,42 +195,15 @@ def analyze(audio: Path, folder: Path, mode: str, source: Path):
     model = Audio2Beats(checkpoint_path=str(model_path()), device="cpu", dbn=False)
     with torch.inference_mode():
         beats, downbeats = model(mono, sr)
-    transients, kicks = [], []
-    if mode != "quick":
-        drum = separate_drums(samples, sr) if mode == "high" else mono
-        transients, kicks = onsets(mono, drum, sr)
-    bpm, count, nodes = build_nodes(beats, downbeats, transients, kicks, samples, sr, len(mono) / sr)
-    data = {"bpm": bpm, "nodes": nodes, "model_beats": count, "beats_per_bar": beats_per_bar(beats, downbeats)}
+    bpm, nodes = build_nodes(beats, downbeats, samples, sr)
+    data = {"bpm": bpm, "nodes": nodes, "beats_per_bar": beats_per_bar(beats, downbeats)}
     try:
-        data["music"] = music_profile(mono, sr, source, folder)
+        data["music"] = {"key": estimate_audio_key(mono, sr)}
     except (OSError, RuntimeError, ValueError) as exc:
-        print(f"Music profile unavailable: {ascii(exc)}", file=sys.stderr)
+        print(f"Music key unavailable: {ascii(exc)}", file=sys.stderr)
     else:
         json_write(result_path, data)
     return data
-
-
-def music_catalog(audio: Path, folder: Path, file_genre: str):
-    cache = folder / "catalog-tags-v1.json"
-    model_path = model_root(ROOT) / MODEL_DIRECTORY
-    weights = model_path / "pytorch_model.bin"
-    source_tags = metadata_genres(file_genre)
-    if not weights.is_file():
-        return {"catalog_tags": {"genre": source_tags}, "catalog_status": "missing"}
-    model_stat = weights.stat()
-    model_version = [model_stat.st_size, model_stat.st_mtime_ns]
-    if cache.is_file():
-        saved = json.loads(cache.read_text(encoding="utf-8"))
-        if saved.get("model_version") == model_version:
-            return {"catalog_tags": saved["tags"], "catalog_status": "ready"}
-    try:
-        tags = classify_audio(audio, model_path)
-    except (ImportError, OSError, RuntimeError, TypeError, ValueError) as exc:
-        print(f"Music tags unavailable: {ascii(exc)}", file=sys.stderr)
-        return {"catalog_tags": {"genre": source_tags}, "catalog_status": "failed"}
-    tags["genre"] = list(dict.fromkeys(source_tags + tags.get("genre", [])))[:3]
-    json_write(cache, {"model_version": model_version, "tags": tags})
-    return {"catalog_tags": tags, "catalog_status": "ready"}
 
 
 def evict(active: Path):
@@ -365,14 +228,10 @@ def run(spec, mode):
     audio, waveform = decode(spec, folder)
     result = {"audio": str(audio), "waveform": str(waveform)}
     if mode != "waveform":
-        result.update(analyze(audio, folder, mode, Path(spec["path"])))
+        result.update(analyze(audio, folder))
         clean = deduplicate_downbeats(result["nodes"], result["bpm"], result.get("beats_per_bar"))
         result["nodes"] = [{**node, "id": index} for index, node in enumerate(clean, 1)]
         result["model_beats"] = sum(node["kind"] in ("beat", "downbeat") for node in result["nodes"])
-        if mode == "quick":
-            result["catalog_status"] = "quick"
-        else:
-            result.update(music_catalog(audio, folder, result.get("music", {}).get("genre", "")))
     verify_source(spec)
     evict(folder)
     return result
@@ -380,7 +239,7 @@ def run(spec, mode):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=("waveform", "quick", "smart", "high"))
+    parser.add_argument("mode", choices=("waveform", "quick"))
     parser.add_argument("spec", type=Path)
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, cancel)

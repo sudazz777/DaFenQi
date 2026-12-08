@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import logging
 import os
@@ -13,20 +12,18 @@ from pathlib import Path
 import numpy as np
 import pyqtgraph as pg
 from dafenqi_shared.qt_theme import QT_STYLE
-from dafenqi_shared.resources import initialize_log, model_root
+from dafenqi_shared.resources import initialize_log
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 
-from .analysis import DRUM_CHECKPOINT, ROOT
-from .catalog import CATEGORIES
+from .analysis import ROOT
 from .macos import follow_resolve_window, hide_dock_icon
 from .resolve import (
-    COLOR_NAMES, DEFAULT_COLORS, KIND_LABELS, ResolveError, color_by_section, connect, detection_clip,
+    COLOR_NAMES, DEFAULT_COLORS, KIND_LABELS, ResolveError, connect, detection_clip,
     edit_markers, nodes_by_frame,
 )
 
 APP_NAME = "智能踩点助手"
-MODE_NAMES = {"quick": "快速检测", "smart": "智能检测", "high": "高精度检测 · Demucs"}
 COLORS = dict(zip(COLOR_NAMES, (
     "#568cf0", "#4bd5dd", "#60c981", "#f0c657", "#f06862", "#f096b5", "#ae85ee", "#f25fce",
     "#e99eac", "#c0a0eb", "#74bde9", "#75d2a9", "#dfdc70", "#dabb82", "#a78371", "#e8d8a9",
@@ -38,7 +35,7 @@ COLOR_LABELS = dict(zip(COLOR_NAMES, (
 SENSITIVITY_LEVELS = (("很低", 15), ("低", 35), ("标准", 55), ("高", 75), ("很高", 95))
 DENSITY_LEVELS = (("很疏", 15), ("较疏", 40), ("适中", 68), ("较密", 83), ("很密", 100))
 OFFSET_LEVELS = (("提前 2 帧", -2), ("提前 1 帧", -1), ("原位", 0), ("延后 1 帧", 1), ("延后 2 帧", 2))
-LANES = {"downbeat": 0.88, "kick": 0.78, "beat": 0.68, "transient": 0.58, "turn": 0.98}
+LANES = {"downbeat": 0.88, "beat": 0.68}
 WAVE_SCROLL_STEPS = 1_000_000
 
 STYLE = QT_STYLE.replace("@CHECKMARK@", Path(__file__).with_name("checkmark.png").as_posix())
@@ -83,21 +80,12 @@ class Window(W.QMainWindow):
         self.setMinimumSize(940, 675)
         self.resize(1120, 740)
         self.settings = C.QSettings(str(ROOT / "settings.ini"), C.QSettings.Format.IniFormat)
-        if not self.settings.contains("defaultProfile"):
-            previous_colors = {"downbeat": "Yellow", "kick": "Cyan", "beat": "Pink",
-                               "transient": "Fuchsia", "turn": "Red"}
-            if (self.settings.value("mode") == "smart" and
-                    all(self.settings.value(f"color/{kind}") == old for kind, old in previous_colors.items())):
-                self.settings.remove("mode")
-                self.settings.remove("color")
-            self.settings.setValue("defaultProfile", 2)
         self.rpc = self.process = self.job_spec = None
         self.audio_path = None
         self.ref = self.undo = None
         self.nodes = []
         self.bpm = None
         self.detected = None
-        self.analysis_mode = None
         self.music_details = {}
         self.selected_node = None
         self.closing = False
@@ -133,44 +121,28 @@ class Window(W.QMainWindow):
 
         self.identify = self.button("识别时间线", self.detect_now)
         self.identify.setObjectName("identifyTimeline")
-        self.identify.setToolTip("检测达芬奇时间线选中音乐的拍点。")
+        self.identify.setToolTip("快速检测达芬奇时间线选中音乐的小节重拍和普通节拍。")
         control_layout.addWidget(self.identify)
         self.cancel = self.button("取消检测", self.cancel_process)
         control_layout.addWidget(self.cancel)
 
         form = W.QFormLayout()
         form.setVerticalSpacing(8)
-        self.mode = W.QComboBox()
-        for key, title in MODE_NAMES.items():
-            self.mode.addItem(title, key)
-        model_ready = (model_root(ROOT) / "demucs" / DRUM_CHECKPOINT).is_file() and importlib.util.find_spec("demucs")
-        if not model_ready:
-            self.mode.model().item(2).setEnabled(False)
-            self.mode.model().item(2).setToolTip("运行安装程序并选择安装 Demucs 后启用。")
-        saved = self.mode.findData(self.settings.value("mode", "quick"))
-        self.mode.setCurrentIndex(saved if saved in (0, 1) or (saved == 2 and model_ready) else 0)
-        self.mode.setToolTip("快速检测输出小节重拍、普通节拍和节奏转折。智能和高精度检测额外输出低频鼓点和辅助瞬态。")
-        form.addRow("检测模式", self.mode)
         self.sensitivity = self.levels(SENSITIVITY_LEVELS, self.settings.value("sensitivity", 55, int))
+        self.sensitivity.setToolTip("灵敏度越高，保留的较弱普通节拍越多。")
         self.density = self.levels(DENSITY_LEVELS, self.settings.value("density", 68, int))
         self.offset = self.levels(OFFSET_LEVELS, self.settings.value("offsetFrames", 0, int))
         self.offset.setToolTip("按选中片段的时间线帧率整体移动拍点。")
         form.addRow("鼓点灵敏度", self.sensitivity)
         form.addRow("标记密度", self.density)
         form.addRow("节拍偏移", self.offset)
-        self.color_mode = W.QComboBox()
-        self.color_mode.addItem("按歌曲节奏分段", "sections")
-        self.color_mode.addItem("按拍点类型", "types")
-        self.color_mode.setCurrentIndex(max(0, self.color_mode.findData(self.settings.value("colorMode", "sections"))))
-        self.color_mode.setToolTip("按歌曲节奏分段时，同一段里的拍点同色。每遇到一个节奏转折就换一种颜色。")
-        form.addRow("标记配色", self.color_mode)
         control_layout.addLayout(form)
-        for setting in (self.sensitivity, self.density, self.offset, self.color_mode):
+        for setting in (self.sensitivity, self.density, self.offset):
             setting.currentIndexChanged.connect(self.redraw_nodes)
         control_layout.addWidget(W.QLabel("节拍类型"))
         self.filters = {}
         self.colors = {}
-        for kind in ("downbeat", "beat", "turn", "kick", "transient"):
+        for kind in LANES:
             row = W.QHBoxLayout()
             check = W.QCheckBox(KIND_LABELS[kind])
             check.setChecked(self.settings.value(f"visible/{kind}", True, bool))
@@ -201,37 +173,6 @@ class Window(W.QMainWindow):
         for widget in (self.zoom_in, self.zoom_out, self.fit):
             graph_bar.addWidget(widget)
         preview.addLayout(graph_bar)
-        music_bar = W.QHBoxLayout()
-        catalog = W.QVBoxLayout()
-        catalog.setSpacing(4)
-        self.tag_status = W.QLabel(objectName="context")
-        self.tag_status.setWordWrap(True)
-        catalog.addWidget(self.tag_status)
-        self.tag_groups = W.QWidget()
-        self.tag_groups.setToolTip("标签由本机从选中音乐估算，曲风也会参考文件自带标签。")
-        groups = W.QVBoxLayout(self.tag_groups)
-        groups.setContentsMargins(0, 0, 0, 0)
-        groups.setSpacing(4)
-        self.tag_rows = {}
-        for group, name in CATEGORIES.items():
-            row = W.QHBoxLayout()
-            row.setSpacing(6)
-            title = W.QLabel(name, objectName="context")
-            title.setFixedWidth(34)
-            row.addWidget(title)
-            chips = [W.QLabel(objectName="catalogTag") for _ in range(3)]
-            empty = W.QLabel("未识别", objectName="context")
-            for widget in (*chips, empty):
-                row.addWidget(widget)
-            row.addStretch()
-            groups.addLayout(row)
-            self.tag_rows[group] = (chips, empty)
-        catalog.addWidget(self.tag_groups)
-        music_bar.addLayout(catalog, 1)
-        self.copy_music = self.button("复制搜索词", self.copy_music_keywords)
-        music_bar.addWidget(self.copy_music, alignment=C.Qt.AlignmentFlag.AlignTop)
-        preview.addLayout(music_bar)
-        self.show_music_details()
         self.plot = pg.PlotWidget(axisItems={"bottom": TimeAxis(orientation="bottom")},
                                   background="#171c24")
         self.plot.setMinimumHeight(220)
@@ -317,7 +258,6 @@ class Window(W.QMainWindow):
         self.player.errorOccurred.connect(self.playback_error)
         self.player.playbackStateChanged.connect(self.update_controls)
         self.player.mediaStatusChanged.connect(self.update_controls)
-        self.mode.currentIndexChanged.connect(self.update_controls)
         self.redraw_nodes()
         C.QTimer.singleShot(0, self.load_context)
 
@@ -354,15 +294,6 @@ class Window(W.QMainWindow):
         playing = self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState
         self.identify.setEnabled(idle)
         self.drag.setMovable(idle)
-        self.mode.setEnabled(idle)
-        self.color_mode.setEnabled(idle)
-        by_type = self.color_mode.currentData() == "types"
-        for color in self.colors.values():
-            color.setVisible(by_type)
-        detailed = (self.analysis_mode or self.mode.currentData()) != "quick"
-        for kind in ("kick", "transient"):
-            self.filters[kind].setEnabled(detailed)
-            self.colors[kind].setEnabled(detailed)
         self.cancel.setVisible(self.process is not None)
         self.cancel.setEnabled(self.process is not None and not self.cancelled)
         for button in (self.zoom_in, self.zoom_out, self.fit):
@@ -375,7 +306,6 @@ class Window(W.QMainWindow):
         self.update.setEnabled(self.generate.isEnabled())
         self.clear.setEnabled(idle and self.ref is not None)
         self.revert.setEnabled(idle and self.undo is not None and self.ref == self.undo.reference)
-        self.copy_music.setEnabled(idle and bool(self.music_keywords()))
 
     def run_resolve(self, operation, on_done, message):
         if self.rpc or self.process:
@@ -437,13 +367,11 @@ class Window(W.QMainWindow):
         self.nodes.clear()
         self.bpm = None
         self.detected = None
-        self.analysis_mode = None
         self.music_details = {}
         self.selected_node = None
         self.wave.setData([], [])
         self.plot.setXRange(0, 1, padding=0)
         self.sync_wave_scroll()
-        self.show_music_details()
         self.redraw_nodes()
 
     def run_process(self, mode):
@@ -463,9 +391,6 @@ class Window(W.QMainWindow):
         env = C.QProcessEnvironment.systemEnvironment()
         env.insert("AUTOBEAT_HOME", str(ROOT))
         env.insert("NUMBA_CACHE_DIR", str(ROOT / "cache" / "numba"))
-        env.insert("HF_HOME", str(ROOT / "cache" / "huggingface"))
-        env.insert("HF_HUB_OFFLINE", "1")
-        env.insert("TOKENIZERS_PARALLELISM", "false")
         process.setProcessEnvironment(env)
         process.setProgram(sys.executable)
         process.setArguments(["-m", "autobeat.analysis", mode, str(self.job_spec)])
@@ -473,15 +398,13 @@ class Window(W.QMainWindow):
         process.errorOccurred.connect(lambda reason: self.process_error(process, mode, reason))
         process.start()
         self.message("正在解码选中片段并生成波形…" if mode == "waveform"
-                     else f"正在运行{MODE_NAMES[mode]}…")
+                     else "正在快速检测节拍…")
         self.update_controls()
 
     def detect_now(self):
-        mode = self.mode.currentData()
-
         def ready(result):
             self.use_timeline_target(result)
-            self.run_process(mode)
+            self.run_process("quick")
 
         self.run_resolve(detection_clip, ready, "正在读取达芬奇时间线的最新选中片段…")
 
@@ -518,8 +441,6 @@ class Window(W.QMainWindow):
                 data = json.loads(out)
                 if code or "error" in data:
                     raise RuntimeError(data.get("error", "音乐分析进程异常退出。"))
-                if data.get("catalog_status") == "failed":
-                    log.warning("Music tag analysis failed: %s", err.strip())
                 self.show_result(data, mode)
             except Exception as exc:
                 log.error("Analysis failed (%s): %s\n%s", mode, str(exc), err)
@@ -544,52 +465,20 @@ class Window(W.QMainWindow):
             for node in manual:
                 self.nodes.append({**node, "id": len(self.nodes) + 1})
             self.bpm, self.detected = data["bpm"], data["model_beats"]
-            self.analysis_mode = mode
             self.music_details = {
                 "key": data.get("music", {}).get("key"),
                 "beats_per_bar": data.get("beats_per_bar"),
-                "tags": data.get("catalog_tags", {}),
-                "tag_status": data.get("catalog_status"),
             }
-            self.show_music_details()
             self.selected_node = None
             self.redraw_nodes()
             self.message("分析完成。可筛选或调整节点，再将预览写入所选音乐片段。"
                          if self.nodes else "分析已完成，当前音乐未读出可用拍点。")
 
-    def show_music_details(self):
-        tags = self.music_details.get("tags", {})
-        status = self.music_details.get("tag_status")
-        message = {
-            "quick": "快速检测已生成拍点。曲风、情绪和乐器标签可在智能或高精度检测中使用。",
-            "missing": "音乐标签是可选组件。安装时使用 --tags 添加曲风、情绪和乐器识别。",
-            "failed": "音乐标签未能识别，可重新检测。",
-        }.get(status, "")
-        self.tag_status.setText(message)
-        self.tag_status.setVisible(bool(message))
-        self.tag_groups.setVisible(status == "ready" or any(tags.values()))
-        for group, (chips, empty) in self.tag_rows.items():
-            words = tags.get(group, [])
-            empty.setVisible(not words)
-            for index, chip in enumerate(chips):
-                label = words[index] if index < len(words) else ""
-                chip.setText(label)
-                chip.setVisible(bool(label))
-
-    def music_keywords(self):
-        tags = self.music_details.get("tags", {})
-        return " ".join(dict.fromkeys(word for group in CATEGORIES for word in tags.get(group, [])))
-
-    def copy_music_keywords(self):
-        W.QApplication.clipboard().setText(self.music_keywords())
-        self.message("已复制音乐搜索词。")
-
     def preview_nodes(self):
         if not self.ref:
             return []
-        threshold = 0.82 - self.sensitivity.currentData() * 0.0065
+        threshold = max(0, (75 - self.sensitivity.currentData()) / 200)
         density = self.density.currentData() / 100
-        auxiliary_gap = 0.070 + (1 - density) * 0.44
         beat_gap = 0.035 + (1 - density) ** 2 * 0.5
         offset = self.offset_seconds()
         last = {}
@@ -599,17 +488,12 @@ class Window(W.QMainWindow):
             position = node["time"] + offset
             if not self.filters[kind].isChecked() or not 0 <= position < self.ref.duration:
                 continue
-            if not node.get("manual") and kind not in {"downbeat", "turn"}:
-                if kind in {"kick", "transient"} and node["strength"] < threshold:
-                    continue
-                gap = beat_gap if kind == "beat" else auxiliary_gap
-                if position - last.get(kind, -1000) < gap:
+            if kind == "beat" and not node.get("manual"):
+                if node["strength"] < threshold or position - last.get(kind, -1000) < beat_gap:
                     continue
             last[kind] = position
             result.append({**node, "time": position})
         visible = nodes_by_frame(self.ref, result)
-        if self.color_mode.currentData() == "sections":
-            return color_by_section(self.ref, visible, self.nodes, offset)
         return sorted(visible.values(), key=lambda node: node["time"])
 
     def redraw_nodes(self, *_):
@@ -623,8 +507,8 @@ class Window(W.QMainWindow):
                 chosen = node
             spots.append(dict(pos=(node["time"], LANES[key]), data=node["id"],
                               size=12 if selected else 8,
-                              symbol="d" if key in {"downbeat", "turn"} else "o",
-                              brush=pg.mkBrush(COLORS[node.get("color") or self.colors[key].currentData()]),
+                              symbol="d" if key == "downbeat" else "o",
+                              brush=pg.mkBrush(COLORS[self.colors[key].currentData()]),
                               pen=pg.mkPen("#f2f7fc" if selected else "#171c24", width=1)))
         self.scatter.setData(spots)
         self.drag.setVisible(chosen is not None)
@@ -793,8 +677,6 @@ class Window(W.QMainWindow):
                 process.kill()
                 process.waitForFinished(1000)
         self.player.stop()
-        self.settings.setValue("mode", self.mode.currentData())
-        self.settings.setValue("colorMode", self.color_mode.currentData())
         self.settings.setValue("sensitivity", self.sensitivity.currentData())
         self.settings.setValue("density", self.density.currentData())
         self.settings.setValue("offsetFrames", self.offset.currentData())

@@ -1,7 +1,7 @@
 {
   "id": "smart-beat",
   "name": "智能踩点助手",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "entry": "智能踩点助手.py",
   "package": "smart-beat-macos.zip",
   "firstInstallBytes": 820000000,
