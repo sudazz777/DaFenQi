@@ -83,15 +83,10 @@ def ffmpeg_call(args: list[str]):
     return process.returncode, errors.decode("utf-8", errors="replace")
 
 
-def decode(spec: dict, folder: Path):
-    import numpy as np
+def decode(spec: dict, output: Path):
     import soundfile as sf
 
     source = verify_source(spec)
-    output = folder / "audio.wav"
-    waveform = folder / "waveform.npz"
-    if output.is_file() and waveform.is_file():
-        return output, waveform
     start, duration = float(spec["start"]), float(spec["duration"])
     if not 0 <= start or not 0 < duration:
         raise RuntimeError("音乐片段的源时间无效。")
@@ -99,42 +94,17 @@ def decode(spec: dict, folder: Path):
     streams = re.findall(r"^\s*Stream #0:\d+[^\r\n]*?: Audio:", description, re.MULTILINE)
     if len(streams) != 1:
         raise RuntimeError("请选择只有一条嵌入音频流的本地音乐文件，避免分析到错误的源声道。")
-    fd, name = tempfile.mkstemp(dir=folder, suffix=".wav")
-    os.close(fd)
-    pending = Path(name)
-    try:
-        status, error = ffmpeg_call([
-            "-loglevel", "error", "-protocol_whitelist", "file,pipe",
-            "-ss", f"{start:.9f}", "-i", str(source), "-map", f"0:a:{int(spec['stream'])}",
-            "-t", f"{duration:.9f}", "-ac", "2", "-ar", str(SAMPLE_RATE),
-            "-c:a", "pcm_s16le", "-y", str(pending),
-        ])
-        if status:
-            raise RuntimeError(f"FFmpeg 无法解码音乐。{error.strip()[-350:]}")
-        info = sf.info(pending)
-        if info.samplerate != SAMPLE_RATE or abs(info.frames / SAMPLE_RATE - duration) > 0.05:
-            raise RuntimeError("解码后的音乐长度与片段不符，请检查源文件和裁切范围。")
-        stride = max(1, (info.frames + 65535) // 65536)
-        step = max(1, 262144 // stride) * stride
-        mins, maxs = [], []
-        with sf.SoundFile(pending) as audio:
-            while len(values := audio.read(step, dtype="float32", always_2d=True)):
-                padding = -len(values) % stride
-                if padding:
-                    values = np.pad(values, ((0, padding), (0, 0)), mode="edge")
-                bins = values.reshape(-1, stride, 2)
-                mins.append(bins.min(axis=(1, 2)))
-                maxs.append(bins.max(axis=(1, 2)))
-        if not mins:
-            raise RuntimeError("音乐片段没有可播放的采样。")
-        times = (np.arange(sum(len(chunk) for chunk in mins)) * stride + stride / 2) / SAMPLE_RATE
-        pending.replace(output)
-        atomic_bytes(waveform, lambda file: np.savez_compressed(
-            file, time=times, minimum=np.concatenate(mins), maximum=np.concatenate(maxs)))
-        verify_source(spec)
-        return output, waveform
-    finally:
-        pending.unlink(missing_ok=True)
+    status, error = ffmpeg_call([
+        "-loglevel", "error", "-protocol_whitelist", "file,pipe",
+        "-ss", f"{start:.9f}", "-i", str(source), "-map", f"0:a:{int(spec['stream'])}",
+        "-t", f"{duration:.9f}", "-ac", "2", "-ar", str(SAMPLE_RATE),
+        "-c:a", "pcm_s16le", "-y", str(output),
+    ])
+    if status:
+        raise RuntimeError(f"FFmpeg 无法解码音乐。{error.strip()[-350:]}")
+    info = sf.info(output)
+    if info.samplerate != SAMPLE_RATE or abs(info.frames / SAMPLE_RATE - duration) > 0.05:
+        raise RuntimeError("解码后的音乐长度与片段不符，请检查源文件和裁切范围。")
 
 
 def model_path() -> Path:
@@ -175,7 +145,7 @@ def build_nodes(beats, downbeats, samples, sr):
     ]
 
 
-def analyze(audio: Path, folder: Path):
+def analyze(spec: dict, folder: Path):
     result_path = folder / f"quick-{MODEL_SHA256[:12]}.json"
     if result_path.is_file():
         return json.loads(result_path.read_text(encoding="utf-8"))
@@ -186,7 +156,11 @@ def analyze(audio: Path, folder: Path):
 
     torch.set_num_threads(min(4, os.cpu_count() or 1))
     torch.set_num_interop_threads(1)
-    samples, sr = sf.read(audio, dtype="float32", always_2d=True)
+    with tempfile.TemporaryDirectory(dir=folder) as temp:
+        audio = Path(temp) / "audio.wav"
+        decode(spec, audio)
+        samples, sr = sf.read(audio, dtype="float32", always_2d=True)
+    verify_source(spec)
     if len(samples) < sr // 2:
         raise RuntimeError("至少需要半秒音乐才能检测拍点。")
     mono = np.mean(samples, axis=1, dtype=np.float32)
@@ -223,15 +197,13 @@ def evict(active: Path):
             use -= size
 
 
-def run(spec, mode):
+def run(spec):
+    verify_source(spec)
     folder = cache_dir(spec)
-    audio, waveform = decode(spec, folder)
-    result = {"audio": str(audio), "waveform": str(waveform)}
-    if mode != "waveform":
-        result.update(analyze(audio, folder))
-        clean = deduplicate_downbeats(result["nodes"], result["bpm"], result.get("beats_per_bar"))
-        result["nodes"] = [{**node, "id": index} for index, node in enumerate(clean, 1)]
-        result["model_beats"] = sum(node["kind"] in ("beat", "downbeat") for node in result["nodes"])
+    result = analyze(spec, folder)
+    clean = deduplicate_downbeats(result["nodes"], result["bpm"], result.get("beats_per_bar"))
+    result["nodes"] = clean
+    result["model_beats"] = len(clean)
     verify_source(spec)
     evict(folder)
     return result
@@ -239,13 +211,12 @@ def run(spec, mode):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=("waveform", "quick"))
     parser.add_argument("spec", type=Path)
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, cancel)
     sys.addaudithook(offline)
     try:
-        result = run(json.loads(args.spec.read_text(encoding="utf-8")), args.mode)
+        result = run(json.loads(args.spec.read_text(encoding="utf-8")))
     except Exception as exc:
         print(json.dumps({"error": str(exc)}), flush=True)
         return 1

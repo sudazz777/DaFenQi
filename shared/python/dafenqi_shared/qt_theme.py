@@ -28,13 +28,5 @@ QPushButton#updateMarkers:disabled, QComboBox:disabled, QSpinBox:disabled {
     color:#747e8e;background:#262b35;border-color:#353c4a;
 }
 QComboBox QAbstractItemView {background:#292f3a;selection-background-color:#3b6281;color:#edf1f7;}
-QSlider::groove:horizontal {height:4px;background:#393f4d;border-radius:2px;}
-QSlider::sub-page:horizontal {background:#649abd;border-radius:2px;}
-QSlider::handle:horizontal {width:13px;margin:-5px 0;border-radius:6px;background:#add5eb;}
 QToolTip {color:#f1f5fa;background:#303849;border:1px solid #5c6e87;}
-QScrollBar#waveScroll:horizontal {height:12px;background:#242c39;border-radius:4px;}
-QScrollBar#waveScroll::handle:horizontal {background:#667b95;min-width:24px;border-radius:4px;}
-QScrollBar#waveScroll::handle:horizontal:hover {background:#829cba;}
-QScrollBar#waveScroll::add-line:horizontal, QScrollBar#waveScroll::sub-line:horizontal {width:0;}
-QScrollBar#waveScroll::add-page:horizontal, QScrollBar#waveScroll::sub-page:horizontal {background:transparent;}
 """

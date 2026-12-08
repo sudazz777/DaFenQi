@@ -130,6 +130,9 @@ cmp "$package_dir/$source_launcher" "$launcher"
 test -x "$autob_dir/current/.venv/bin/python"
 test -x "$autob_dir/current/app/AutoBeat.app/Contents/MacOS/AutoBeat"
 test -f "$autob_dir/current/app/autobeat/app.py"
+echo '清理旧版试听和波形组件…'
+"$uv" pip uninstall --python "$package_python" PySide6 PySide6-Addons pyqtgraph
+"$uv" cache clean PySide6 PySide6-Addons pyqtgraph
 if [[ -f "$previous_launcher" && ! -L "$previous_launcher" &&
       "$(head -n 1 "$previous_launcher")" == '# AutoBeat managed Resolve launcher v1' ]]; then
     rm -f -- "$previous_launcher"

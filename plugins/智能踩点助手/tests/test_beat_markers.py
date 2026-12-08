@@ -59,11 +59,10 @@ class BeatMarkersTest(unittest.TestCase):
         cached = {"bpm": 130.4347826086954, "beats_per_bar": 4, "model_beats": 3,
                   "nodes": [node(0.42), node(0.64), node(2.28)]}
         with (patch.object(analysis, "cache_dir", return_value=Path(".")),
-              patch.object(analysis, "decode", return_value=(Path("audio.wav"), Path("waveform.npz"))),
               patch.object(analysis, "analyze", return_value=cached),
               patch.object(analysis, "verify_source"),
               patch.object(analysis, "evict")):
-            result = analysis.run({"path": "source.aac"}, "quick")
+            result = analysis.run({"path": "source.aac"})
         self.assertEqual(result["model_beats"], 2)
         self.assertEqual([event["time"] for event in result["nodes"]], [0.42, 2.28])
 
