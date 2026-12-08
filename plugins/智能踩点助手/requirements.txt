@@ -1,8 +1,0 @@
-PySide6-Essentials==6.10.2
-imageio-ffmpeg==0.6.0
-numpy==2.2.6
-scipy==1.15.3
-librosa==0.11.0
-torch==2.8.0
-torchaudio==2.8.0
-beat-this==1.1.0

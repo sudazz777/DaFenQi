@@ -21,7 +21,7 @@ def build():
             launcher = next(path for path in package.namelist() if path.endswith("/" + plugin["entry"]))
             if package.read(launcher) != source:
                 raise ValueError(f"{plugin['name']} 的安装包与源码不一致，请重新打包")
-            if plugin["id"] == "smart-beat":
+            if plugin["id"] == "smart-beat" and plugin["runtime"] == "desktop-python":
                 version_file = next(path for path in package.namelist() if path.endswith("/autobeat/__init__.py"))
                 marker = f'__version__ = "{plugin["version"]}"'.encode()
                 if marker not in package.read(version_file).splitlines():

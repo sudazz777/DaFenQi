@@ -1,44 +1,48 @@
-"""Build the standalone macOS package for the DaVinci smart beat assistant."""
+"""Build the Resolve-native IBT macOS package, including corresponding source."""
 
 import argparse
 import json
-import re
+import tarfile
 from pathlib import Path
-from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parent.parent
 PLUGIN = ROOT / "plugins/智能踩点助手"
-MODULE = PLUGIN / "autobeat"
+COMMIT = "92df3ceaa94aa73a8bf03edf751a790bc87b157f"
 
 
-def build(output):
-    version = re.search(r'__version__ = "([^"]+)"', (MODULE / "__init__.py").read_text()).group(1)
+def build(output, ibt, source):
     manifest = json.loads((PLUGIN / "plugin.json").read_text(encoding="utf-8"))
-    if version != manifest["version"]:
-        raise ValueError("智能踩点助手的 Python 版本号与插件清单不一致")
+    version, entry = manifest["version"], manifest["entry"]
+    if (PLUGIN / entry).read_bytes().splitlines()[0] != f"-- DaFenQi Plugin Version: {version}".encode():
+        raise ValueError("智能踩点助手脚本版本与清单不一致")
+    with tarfile.open(source, "r:gz") as archive:
+        copyright_file = archive.extractfile(f"marsyas-{COMMIT}/COPYING")
+        if copyright_file is None:
+            raise ValueError("缺少对应源码的 GPL 许可文件")
+        license_text = copyright_file.read()
+
     prefix = f"智能踩点助手-macOS-{version}"
-    launcher = PLUGIN / "智能踩点助手.py"
-    files = [(launcher.name, launcher)]
-    files.extend((name, PLUGIN / name) for name in (
-        "README.md", "requirements.txt",
-        "一键安装.command", "一键卸载.command",
-        "launcher/Info.plist", "launcher/start.py",
-    ))
-    files.extend((f"autobeat/{path.name}", path) for path in sorted(MODULE.iterdir())
-                 if path.suffix in {".py", ".png"})
-    shared = ROOT / "shared/python/dafenqi_shared"
-    files.extend((f"dafenqi_shared/{path.name}", path) for path in sorted(shared.glob("*.py")))
-    files.append(("下载组件.sh", ROOT / "shared/shell/downloads.sh"))
     output.parent.mkdir(parents=True, exist_ok=True)
     with ZipFile(output, "w") as archive:
-        for name, path in files:
-            entry = ZipInfo(f"{prefix}/{name}", date_time=(2026, 12, 1, 0, 0, 0))
-            entry.create_system = 3
-            entry.external_attr = (0o100755 if path.suffix == ".command" else 0o100644) << 16
-            archive.writestr(entry, path.read_bytes(), compress_type=ZIP_DEFLATED)
+        def include(name, data, executable=False, compress=ZIP_DEFLATED):
+            info = ZipInfo(f"{prefix}/{name}", date_time=(2026, 12, 1, 0, 0, 0))
+            info.create_system = 3
+            info.external_attr = (0o100755 if executable else 0o100644) << 16
+            archive.writestr(info, data, compress_type=compress)
+
+        for name in (entry, "beat_tools.lua", "README.md", "一键安装.command", "一键卸载.command", "移除旧版.command"):
+            include(name, (PLUGIN / name).read_bytes(), name.endswith(".command"))
+        include("ibt", ibt.read_bytes(), executable=True)
+        include("COPYING-Marsyas", license_text)
+        include("marsyas-source.tar.gz", source.read_bytes(), compress=ZIP_STORED)
+        include("build_ibt_macos.sh", (ROOT / "tools/build_ibt_macos.sh").read_bytes(), executable=True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
-    build(parser.parse_args().output)
+    parser.add_argument("--ibt", required=True, type=Path)
+    parser.add_argument("--source", required=True, type=Path)
+    args = parser.parse_args()
+    build(args.output, args.ibt, args.source)
