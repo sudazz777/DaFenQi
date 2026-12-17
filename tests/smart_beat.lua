@@ -3,6 +3,9 @@ local root = 'plugins/智能踩点助手/'
 local tools = dofile(root .. 'beat_tools.lua')
 local function value(v) return function() return v end end
 
+local rounded, regular = tools.grid({0,60/99.39,120/99.39,180/99.39})
+assert(rounded == 99 and math.abs(regular[2]-regular[1]-60/99) < 1e-9)
+assert(tools.grid({0,60/99.6,120/99.6}) == 100)
 local tc = {GetStartTimecode=value('00:00:59;29'), GetStartFrame=value(1799),
     GetCurrentTimecode=value('00:01:00;02'), GetSetting=value('1')}
 assert(tools.playhead(tc, 29.97) == 1800)
@@ -49,7 +52,7 @@ local tl = {GetSelectedClips=value({clip}), GetSetting=function(_, k)
     return k=='timelineFrameRate' and '25' or '0' end,
     GetStartTimecode=value('01:00:00:00'), GetStartFrame=value(90000),
     GetCurrentTimecode=value('01:00:06:00'), GetTrackCount=value(1), GetIsTrackLocked=value(false),
-    GetItemListInTrack=value({{GetUniqueId=value('other')},clip}),
+    GetItemListInTrack=value({{GetUniqueId=value('other'),GetMediaPoolItem=value(nil)},clip}),
     GetName=value('timeline'), GetUniqueId=value('tl')}
 local project = {GetCurrentTimeline=value(tl), GetName=value('project'), GetUniqueId=value('project')}
 resolve = {GetProjectManager=value({GetCurrentProject=value(project)}), Fusion=value({UIManager=ui})}
@@ -74,7 +77,7 @@ assert(existing[0] and existing[138] and existing[150] and existing[163] and exi
 events.Create.Clicked()
 assert(items.Status.Text:find('已有 48 个'))
 existing = {}
-items.Tempo.Text='invalid'
+items.Tempo.Text='99.39'
 events.Create.Clicked()
 assert(not next(existing) and items.Status.Text:find('BPM'))
 items.Tempo.Text=' 60.0 '
@@ -93,3 +96,32 @@ assert(items.Tempo.Text=='' and not items.Drum.Checked)
 tl.GetUniqueId=value('changed')
 events.Create.Clicked()
 assert(not next(existing) and items.Status.Text:find('切换'))
+
+tl.GetUniqueId=value('tl')
+local copyMarks = {[150]={customData='manual'}}
+local copy = setmetatable({GetUniqueId=value('copy'),GetLeftOffset=value(300),
+    GetRightOffset=value(200),GetSourceStartTime=value(12),GetSourceEndTime=value(16),
+    GetMarkers=function() return copyMarks end,
+    AddMarker=function(_,f,color,name,note,duration,data)
+        assert(not copyMarks[f])
+        copyMarks[f]={customData=data}
+        return true
+    end}, {__index=clip})
+tl.GetTrackCount=value(2)
+tl.GetItemListInTrack=function(_,kind,n) return n==1 and {clip} or {copy} end
+assert(items.Sync.Checked)
+items.Sync.Checked=false
+events.Create.Clicked()
+assert(not copyMarks[25])
+items.Sync.Checked=true
+tl.GetIsTrackLocked=function(_,kind,n) return n==2 end
+events.Create.Clicked()
+assert(not copyMarks[25])
+tl.GetIsTrackLocked=value(false)
+events.Create.Clicked()
+assert(copyMarks[25] and copyMarks[150].customData=='manual')
+tl.GetCurrentTimecode=value('01:00:06:00')
+events.Drum.Clicked()
+items.Tempo.Text='99'
+events.Create.Clicked()
+assert(copyMarks[165] and existing[165] and copyMarks[150].customData=='manual')

@@ -46,7 +46,8 @@ function M.grid(beats)
     for i = 2, #beats do intervals[#intervals + 1] = beats[i] - beats[i - 1] end
     table.sort(intervals)
     local period = intervals[math.ceil(#intervals / 2)]
-    local bpm = 60 / period
+    local bpm = math.max(1, math.floor(60 / period + 0.5))
+    period = 60 / bpm
     local angles, radii = 0, 0
     for _, beat in ipairs(beats) do
         local phase = (beat % period) / period * 2 * math.pi

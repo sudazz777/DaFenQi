@@ -1,4 +1,4 @@
--- DaFenQi Plugin Version: 1.2.0
+-- DaFenQi Plugin Version: 1.2.1
 local title = '智能踩点助手'
 local app = rawget(_G, 'resolve') or bmd.scriptapp('Resolve')
 local manager = assert(app:GetProjectManager(), '无法连接达芬奇。')
@@ -69,7 +69,10 @@ local window = dispatcher:AddWindow({
             StyleSheet = 'background:#242c39;border:1px solid #475064;border-radius:4px;padding:6px;'},
         ui:Label{ID = 'Anchor', Text = '未定位', Weight = 1},
     },
-    ui:CheckBox{ID = 'Regular', Text = '假定拍子无变化', Checked = true, Weight = 0},
+    ui:HGroup{Spacing = 12, Weight = 0,
+        ui:CheckBox{ID = 'Regular', Text = '假定拍子无变化', Checked = true, Weight = 1},
+        ui:CheckBox{ID = 'Sync', Text = '同步同一音乐的所有片段', Checked = true, Weight = 1},
+    },
     ui:Label{ID = 'Stats', Text = 'BPM —     ·     拍点 —',
         StyleSheet = 'color:#a5d4ef;font-size:14px;font-weight:600;', Weight = 0},
     ui:VGap{0, 1},
@@ -115,7 +118,9 @@ end
 local function drum_tempo()
     local text = items.Tempo.Text:match('^%s*(.-)%s*$')
     if text == '' then return bpm end
-    return tonumber(text)
+    local value = tonumber(text)
+    assert(value and value > 0 and value % 1 == 0, '请输入正整数 BPM，或留空使用自动值。')
+    return value
 end
 
 local function update()
@@ -130,13 +135,14 @@ local function update()
     items.Drum.Checked = drum
     items.Tempo.Enabled = not busy and drum
     items.Anchor.Text = drum and ('鼓点  ' .. anchor.timecode) or '鼓点未定位'
+    items.Sync.Enabled = not busy and selectedMode ~= 3
     items.Regular.Enabled = not busy and not drum
     items.Create.Text = selectedMode == 3 and '导出拍子音频' or '创建标记'
     local list = items.Regular.Checked and regular or beats
     if drum then
-        items.Stats.Text = string.format('自动 BPM %.2f     ·     鼓点向前后延伸，留空使用自动值', bpm)
+        items.Stats.Text = string.format('自动 BPM %d     ·     鼓点向前后延伸，留空使用自动值', bpm)
     elseif bpm then
-        items.Stats.Text = string.format('BPM %.2f     ·     整首 %d 拍', bpm, #list)
+        items.Stats.Text = string.format('BPM %d     ·     整首 %d 拍', bpm, #list)
             .. string.format('     ·     识别选段 %d 拍', #audible_beats(list))
     else
         items.Stats.Text = 'BPM —     ·     拍点 —'
@@ -163,15 +169,7 @@ local function matching_clip()
     error('找不到已识别的片段，请重新选中音乐并识别。')
 end
 
-local function write_markers(list, mode)
-    local clip, fps, frames = matching_clip()
-    if mode == 4 then
-        assert(anchor and anchor.fps == fps, '请重新定位鼓点。')
-        list = tools.drum_beats(anchor.frame, fps, frames, drum_tempo())
-        mode = 0
-    end
-    -- TimelineItem markers use source frames, including trimmed handles.
-    local marks = tools.plan(list, fps, frames, mode)
+local function write_clip(clip, marks)
     local existing = assert(clip:GetMarkers(), '无法读取已有标记。')
     local added, skipped, failed = 0, 0, 0
     local written = {}
@@ -192,8 +190,45 @@ local function write_markers(list, mode)
             failed = failed + 1
         end
     end
+    return added, skipped, failed
+end
+
+local function write_markers(list, mode)
+    local clip, fps, frames, _, timeline = matching_clip()
+    if mode == 4 then
+        assert(anchor and anchor.fps == fps, '请重新定位鼓点。')
+        list = tools.drum_beats(anchor.frame, fps, frames, drum_tempo())
+        mode = 0
+    end
+    -- TimelineItem markers use source frames, including trimmed handles.
+    local marks = tools.plan(list, fps, frames, mode)
+    local clips, excluded = {clip}, 0
+    if items.Sync.Checked then
+        for track = 1, timeline:GetTrackCount('audio') do
+            local locked = timeline:GetIsTrackLocked('audio', track)
+            for _, other in ipairs(timeline:GetItemListInTrack('audio', track) or {}) do
+                if other:GetUniqueId() ~= target.clip then
+                    local media = other:GetMediaPoolItem()
+                    if media and media:GetClipProperty('File Path') == source then
+                        local ok, length = pcall(clip_range, other, fps)
+                        if not locked and ok and math.abs(length - frames) <= 0.51 then
+                            clips[#clips + 1] = other
+                        else
+                            excluded = excluded + 1
+                        end
+                    end
+                end
+            end
+        end
+    end
+    local added, skipped, failed = 0, 0, 0
+    for _, item in ipairs(clips) do
+        local a, b, c = write_clip(item, marks)
+        added, skipped, failed = added + a, skipped + b, failed + c
+    end
     items.Context.Text = context_line()
-    return string.format('整首新增 %d 个标记，已有 %d 个，失败 %d 个。', added, skipped, failed)
+    return string.format('%d 段音乐，新增 %d 个，已有 %d 个，失败 %d 个。', #clips, added, skipped, failed)
+        .. (excluded > 0 and string.format('跳过锁定或不兼容片段 %d 段。', excluded) or '')
 end
 
 function window.On.Drum.Clicked()
@@ -235,7 +270,7 @@ local function detect(picked, selected, display)
     if ok then
         source, beats, target = picked, detected, selected
         bpm, regular = tools.grid(beats)
-        items.Tempo.PlaceholderText = string.format('自动 %.2f', bpm)
+        items.Tempo.PlaceholderText = string.format('自动 %d', bpm)
         items.Status.Text = '检测完成。选择拍点类型，或把播放头对准鼓点后点击「设播放头为鼓点」。'
     else
         items.Status.Text = tostring(detected)
