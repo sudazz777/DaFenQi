@@ -17,22 +17,28 @@ function M.detect(engine, path)
     local wave = temp .. '/track.wav'
     local notes = temp .. '/track.txt'
     local ok, result = pcall(function()
-        local output = M.handle('/usr/bin/afconvert -f WAVE -d LEI16@44100 -c 1 ' .. M.quote(path) .. ' ' .. M.quote(wave))
+        local output = M.handle('/usr/bin/afconvert -f WAVE -d LEI16@22050 -c 1 ' .. M.quote(path) .. ' ' .. M.quote(wave))
         local converted = io.open(wave, 'rb')
         assert(converted, '无法解码选择的音频文件。' .. output:sub(-220))
         converted:close()
-        output = M.handle(M.quote(engine) .. ' -off -o beats -m ' .. M.quote(wave) .. ' ' .. M.quote(temp .. '/'))
-        local file = assert(io.open(notes, 'r'), '节拍检测未产生结果。' .. output:sub(-220))
-        local beats = {}
+        output = M.handle(M.quote(engine) .. ' ' .. M.quote(wave) .. ' ' .. M.quote(notes))
+        local file = assert(io.open(notes, 'r'), '重拍识别失败。' .. output:sub(-220))
+        local beats, downbeats, indices = {}, {}, {}
         for line in file:lines() do
-            local t = tonumber(line:match('^%s*(%S+)'))
+            local time, flag = line:match('^(%S+) ([01])$')
+            local t = tonumber(time)
             if t and t >= 0 and t < math.huge and (#beats == 0 or t > beats[#beats]) then
                 beats[#beats + 1] = t
+                if flag == '1' then
+                    downbeats[#downbeats + 1] = t
+                    indices[#indices + 1] = #beats
+                end
             end
         end
         file:close()
         assert(#beats >= 2, '未检测到足够的拍点，请换一段音乐。')
-        return beats
+        assert(#downbeats > 0, '没有识别到小节第一拍，未创建标记。')
+        return {times = downbeats, indices = indices, bpm = M.tempo(beats)}
     end)
     os.remove(notes)
     os.remove(wave)
@@ -41,25 +47,13 @@ function M.detect(engine, path)
     return result
 end
 
-function M.grid(beats)
+-- Use several intervals to reduce quantisation error at the 50 Hz model rate.
+function M.tempo(beats)
+    local span = math.min(16, math.max(1, math.floor(#beats / 2)))
     local intervals = {}
-    for i = 2, #beats do intervals[#intervals + 1] = beats[i] - beats[i - 1] end
+    for i = span+1, #beats do intervals[#intervals+1] = (beats[i]-beats[i-span])/span end
     table.sort(intervals)
-    local period = intervals[math.ceil(#intervals / 2)]
-    local bpm = math.max(1, math.floor(60 / period + 0.5))
-    period = 60 / bpm
-    local angles, radii = 0, 0
-    for _, beat in ipairs(beats) do
-        local phase = (beat % period) / period * 2 * math.pi
-        radii = radii + math.cos(phase)
-        angles = angles + math.sin(phase)
-    end
-    local first = (math.atan2(angles, radii) / (2 * math.pi) * period) % period
-    local regular = {}
-    for index = 0, math.floor((beats[#beats] + period / 2 - first) / period) do
-        regular[#regular + 1] = first + index * period
-    end
-    return bpm, regular
+    return math.max(1, math.floor(60 / intervals[math.ceil(#intervals/2)] + 0.5))
 end
 
 local colors = {'Blue', 'Cyan', 'Green', 'Yellow', 'Red', 'Pink', 'Purple', 'Fuchsia'}
@@ -85,28 +79,28 @@ function M.playhead(timeline, fps)
     return timeline:GetStartFrame() + (frames(current) - frames(start)) % day, current
 end
 
--- Generate from the fixed source frame in both directions. Round only in plan()
--- so non-integer beat intervals never accumulate frame rounding errors.
-function M.drum_beats(anchor, fps, sourceFrames, bpm)
-    assert(bpm and bpm > 0 and bpm <= fps * 60, '请输入有效的正数 BPM，每帧最多一个鼓点。')
-    assert(anchor >= 0 and anchor < sourceFrames, '鼓点超出音乐范围，请重新定位。')
-    local step = fps * 60 / bpm
-    local beats = {}
-    for n = -math.floor(anchor / step), math.ceil((sourceFrames - anchor) / step) - 1 do
-        beats[#beats + 1] = (anchor + n * step) / fps
+-- Re-anchor only predicted bar starts. Preserve the model's timing unless
+-- the editor explicitly supplies a fixed tempo. Never insert missing bars.
+function M.align(times, indices, anchor, tempo)
+    local nearest = 1
+    for i, t in ipairs(times) do
+        if math.abs(t-anchor) < math.abs(times[nearest]-anchor) then nearest = i end
     end
-    return beats
+    local result = {}
+    for i, t in ipairs(times) do
+        local delta = tempo and (indices[i]-indices[nearest])*60/tempo or t-times[nearest]
+        result[i] = anchor+delta
+    end
+    return result
 end
 
-function M.plan(beats, fps, sourceFrames, mode)
+function M.plan(beats, fps, sourceFrames)
     local result, used = {}, {}
     for index, beat in ipairs(beats) do
-        if mode == 0 or (index - 1) % 2 == mode - 1 then
-            local frame = math.floor(beat * fps + 0.5)
-            if frame >= 0 and frame < sourceFrames and not used[frame] then
-                used[frame] = true
-                result[#result + 1] = {frame = frame, color = colors[(index - 1) % #colors + 1], index = index}
-            end
+        local frame = math.floor(beat * fps + 0.5)
+        if frame >= 0 and frame < sourceFrames and not used[frame] then
+            used[frame] = true
+            result[#result + 1] = {frame = frame, color = colors[(index - 1) % #colors + 1], index = index}
         end
     end
     return result

@@ -10,8 +10,8 @@ readonly entry='智能踩点助手.lua'
 readonly marker='-- DaFenQi Plugin Version: '
 
 [[ "$(uname -s)" == Darwin && "$(uname -m)" == arm64 ]] || { echo '此安装包适用于 Apple 芯片 Mac。'; exit 1; }
-[[ -f "$entry" && -f beat_tools.lua && -x ibt && -f COPYING-Marsyas ]] || { echo '安装包不完整。'; exit 1; }
-/usr/bin/codesign --verify ./ibt
+[[ -f "$entry" && -f beat_tools.lua && -x beat-this && -f LICENSE-BeatThis && -f mel.bin && -f BeatThis.mlpackage/Manifest.json && -f BeatThis.mlpackage/Data/com.apple.CoreML/weights/weight.bin && -f BeatThis.mlpackage/Data/com.apple.CoreML/model.mlmodel ]] || { echo '安装包不完整。'; exit 1; }
+/usr/bin/codesign --verify ./beat-this
 if [[ -e "$scripts/$entry" || -L "$scripts/$entry" ]]; then
     [[ ! -L "$scripts/$entry" && "$(head -n 1 "$scripts/$entry")" == "$marker"* ]] || {
         echo '脚本目录里有非本插件的同名文件。'; exit 1;
@@ -38,7 +38,7 @@ launcher="$(mktemp "$scripts/.beat-assistant.XXXXXX")"
 cp "$entry" "$launcher"
 chmod 644 "$launcher"
 mkdir "$temporary/new"
-cp -p beat_tools.lua ibt COPYING-Marsyas "$temporary/new/"
+cp -Rp beat_tools.lua beat-this BeatThis.mlpackage mel.bin LICENSE-BeatThis "$temporary/new/"
 : > "$temporary/new/.dafenqi-beat-assistant"
 
 if [[ -e "$scripts/智能踩点助手.py" || -e "$HOME/Library/Application Support/AutoBeat" ]]; then

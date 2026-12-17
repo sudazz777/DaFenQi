@@ -1,7 +1,7 @@
 {
   "id": "smart-beat",
   "name": "智能踩点助手",
-  "version": "1.2.1",
+  "version": "1.3.0",
   "entry": "智能踩点助手.lua",
   "package": "smart-beat-macos.zip",
   "runtime": "host-lua",
@@ -13,6 +13,6 @@
     "1.0.4",
     "1.0.5"
   ],
-  "firstInstallBytes": 11300000,
-  "estimatedInstalledBytes": 15000000
+  "firstInstallBytes": 8100000,
+  "estimatedInstalledBytes": 17500000
 }

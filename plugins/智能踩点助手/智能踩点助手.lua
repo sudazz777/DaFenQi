@@ -1,4 +1,4 @@
--- DaFenQi Plugin Version: 1.2.1
+-- DaFenQi Plugin Version: 1.3.0
 local title = '智能踩点助手'
 local app = rawget(_G, 'resolve') or bmd.scriptapp('Resolve')
 local manager = assert(app:GetProjectManager(), '无法连接达芬奇。')
@@ -11,7 +11,7 @@ end
 
 local directory = assert(os.getenv('HOME')) .. '/Library/Application Support/DaFenQi/BeatAssistant/'
 local tools = dofile(directory .. 'beat_tools.lua')
-local engine = directory .. 'ibt'
+local engine = directory .. 'beat-this'
 local dispatcher = bmd.UIDispatcher(ui)
 local theme = [[
     QWidget {background:#1b1e24;color:#e6e9ef;font-size:13px;}
@@ -41,7 +41,7 @@ local function context_line()
 end
 
 -- Reserve the footer before the first show so macOS does not resize the window while painting it.
-local windowHeight = 442
+local windowHeight = 430
 local window = dispatcher:AddWindow({
     ID = windowID, WindowTitle = title, Geometry = {160, 160, 570, windowHeight},
     MinimumSize = {540, windowHeight}, StyleSheet = theme,
@@ -58,9 +58,7 @@ local window = dispatcher:AddWindow({
         ui:Button{ID = 'Drum', Text = '设播放头为鼓点', Checkable = true, Weight = 0},
     },
     ui:HGroup{Spacing = 6, Weight = 0,
-        ui:Button{ID = 'AllBeats', Text = '全部拍点', Checkable = true, Weight = 1},
-        ui:Button{ID = 'OddBeats', Text = '拍子Ⅰ', Checkable = true, Weight = 1},
-        ui:Button{ID = 'EvenBeats', Text = '拍子Ⅱ', Checkable = true, Weight = 1},
+        ui:Button{ID = 'Downbeats', Text = 'AI 重拍 · 每小节第一拍', Checkable = true, Weight = 1},
         ui:Button{ID = 'ClickAudio', Text = '拍子音频', Checkable = true, Weight = 1},
     },
     ui:HGroup{Spacing = 6, Weight = 0,
@@ -70,10 +68,9 @@ local window = dispatcher:AddWindow({
         ui:Label{ID = 'Anchor', Text = '未定位', Weight = 1},
     },
     ui:HGroup{Spacing = 12, Weight = 0,
-        ui:CheckBox{ID = 'Regular', Text = '假定拍子无变化', Checked = true, Weight = 1},
         ui:CheckBox{ID = 'Sync', Text = '同步同一音乐的所有片段', Checked = true, Weight = 1},
     },
-    ui:Label{ID = 'Stats', Text = 'BPM —     ·     拍点 —',
+    ui:Label{ID = 'Stats', Text = 'BPM —     ·     重拍 —',
         StyleSheet = 'color:#a5d4ef;font-size:14px;font-weight:600;', Weight = 0},
     ui:VGap{0, 1},
     ui:Button{ID = 'Create', Text = '创建标记', StyleSheet = primary, Enabled = false, Weight = 0},
@@ -83,9 +80,9 @@ local window = dispatcher:AddWindow({
 })
 window:SetAttribute('WA_QuitOnClose', false)
 local items = window:GetItems()
-local modeButtons = {'AllBeats', 'OddBeats', 'EvenBeats', 'ClickAudio'}
-local selectedMode = 1
-local source, beats, regular, bpm, target, anchor
+local modeButtons = {'Downbeats', 'ClickAudio'}
+local selectedMode = 'Downbeats'
+local source, beats, indices, bpm, target, anchor
 local busy = false
 
 local function clip_range(clip, fps)
@@ -117,7 +114,7 @@ end
 
 local function drum_tempo()
     local text = items.Tempo.Text:match('^%s*(.-)%s*$')
-    if text == '' then return bpm end
+    if text == '' then return nil end
     local value = tonumber(text)
     assert(value and value > 0 and value % 1 == 0, '请输入正整数 BPM，或留空使用自动值。')
     return value
@@ -128,24 +125,23 @@ local function update()
     items.Create.Enabled = not busy and beats ~= nil
     for index, id in ipairs(modeButtons) do
         items[id].Enabled = not busy
-        items[id].Checked = selectedMode == index - 1
+        items[id].Checked = selectedMode == id
     end
-    local drum = selectedMode == 4
+    local drum = selectedMode == 'Drum'
     items.Drum.Enabled = not busy and target ~= nil
     items.Drum.Checked = drum
     items.Tempo.Enabled = not busy and drum
     items.Anchor.Text = drum and ('鼓点  ' .. anchor.timecode) or '鼓点未定位'
-    items.Sync.Enabled = not busy and selectedMode ~= 3
-    items.Regular.Enabled = not busy and not drum
-    items.Create.Text = selectedMode == 3 and '导出拍子音频' or '创建标记'
-    local list = items.Regular.Checked and regular or beats
+    items.Sync.Enabled = not busy and selectedMode ~= 'ClickAudio'
+    items.Create.Text = selectedMode == 'ClickAudio' and '导出拍子音频' or '创建标记'
+    local list = beats
     if drum then
-        items.Stats.Text = string.format('自动 BPM %d     ·     鼓点向前后延伸，留空使用自动值', bpm)
+        items.Stats.Text = string.format('自动 BPM %d     ·     留空保留重拍间距，输入整数可固定速度', bpm)
     elseif bpm then
-        items.Stats.Text = string.format('BPM %d     ·     整首 %d 拍', bpm, #list)
-            .. string.format('     ·     识别选段 %d 拍', #audible_beats(list))
+        items.Stats.Text = string.format('BPM %d     ·     整首 %d 个重拍', bpm, #list)
+            .. string.format('     ·     识别选段 %d 个重拍', #audible_beats(list))
     else
-        items.Stats.Text = 'BPM —     ·     拍点 —'
+        items.Stats.Text = 'BPM —     ·     重拍 —'
     end
 end
 
@@ -176,7 +172,7 @@ local function write_clip(clip, marks)
     for _, mark in ipairs(marks) do
         if existing[mark.frame] then
             skipped = skipped + 1
-        elseif clip:AddMarker(mark.frame, mark.color, '拍点 ' .. mark.index, title, 1, 'DaFenQi.IBT') then
+        elseif clip:AddMarker(mark.frame, mark.color, '重拍 ' .. mark.index, title, 1, 'DaFenQi.BeatThis') then
             written[#written + 1] = mark
         else
             failed = failed + 1
@@ -184,7 +180,7 @@ local function write_clip(clip, marks)
     end
     local actual = clip:GetMarkers() or {}
     for _, mark in ipairs(written) do
-        if actual[mark.frame] and actual[mark.frame].customData == 'DaFenQi.IBT' then
+        if actual[mark.frame] and actual[mark.frame].customData == 'DaFenQi.BeatThis' then
             added = added + 1
         else
             failed = failed + 1
@@ -195,13 +191,14 @@ end
 
 local function write_markers(list, mode)
     local clip, fps, frames, _, timeline = matching_clip()
-    if mode == 4 then
+    if mode == 'Drum' then
         assert(anchor and anchor.fps == fps, '请重新定位鼓点。')
-        list = tools.drum_beats(anchor.frame, fps, frames, drum_tempo())
-        mode = 0
+        local tempo = drum_tempo()
+        assert(not tempo or tempo <= fps * 60, 'BPM 过高。')
+        list = tools.align(list, indices, anchor.frame/fps, tempo)
     end
     -- TimelineItem markers use source frames, including trimmed handles.
-    local marks = tools.plan(list, fps, frames, mode)
+    local marks = tools.plan(list, fps, frames)
     local clips, excluded = {clip}, 0
     if items.Sync.Checked then
         for track = 1, timeline:GetTrackCount('audio') do
@@ -242,10 +239,10 @@ function window.On.Drum.Clicked()
         return {frame = math.floor(first * fps + offset + 0.5), timecode = tc, fps = fps}
     end)
     if ok then
-        anchor, selectedMode = result, 4
-        items.Status.Text = '已定位鼓点。可修改 BPM，再点「创建标记」。重新定位请再点鼓点按钮。'
+        anchor, selectedMode = result, 'Drum'
+        items.Status.Text = '已将最近的重拍对准播放头。可修改 BPM，再点「创建标记」。'
     else
-        if selectedMode == 4 then selectedMode = 1 end
+        if selectedMode == 'Drum' then selectedMode = 'Downbeats' end
         anchor = nil
         items.Status.Text = tostring(result)
     end
@@ -253,8 +250,8 @@ function window.On.Drum.Clicked()
 end
 
 local function reset_source()
-    source, beats, regular, bpm, target, anchor = nil, nil, nil, nil, nil, nil
-    if selectedMode == 4 then selectedMode = 1 end
+    source, beats, indices, bpm, target, anchor = nil, nil, nil, nil, nil, nil
+    if selectedMode == 'Drum' then selectedMode = 'Downbeats' end
     items.Tempo.Text = ''
     items.Tempo.PlaceholderText = '自动'
 end
@@ -264,14 +261,14 @@ local function detect(picked, selected, display)
     reset_source()
     items.Context.Text = context_line()
     items.Source.Text = display
-    items.Status.Text = '正在检测音乐节拍…'
+    items.Status.Text = 'Beat This! Small 正在识别每小节第一拍…'
     update()
     local ok, detected = pcall(tools.detect, engine, picked)
     if ok then
-        source, beats, target = picked, detected, selected
-        bpm, regular = tools.grid(beats)
+        source, beats, target = picked, detected.times, selected
+        bpm, indices = detected.bpm, detected.indices
         items.Tempo.PlaceholderText = string.format('自动 %d', bpm)
-        items.Status.Text = '检测完成。选择拍点类型，或把播放头对准鼓点后点击「设播放头为鼓点」。'
+        items.Status.Text = '仅标记每小节第一拍。如需校准，请将播放头对准重拍。'
     else
         items.Status.Text = tostring(detected)
     end
@@ -317,11 +314,11 @@ end
 function window.On.Create.Clicked()
     if busy or not beats then return end
     local mode = selectedMode
-    local list = items.Regular.Checked and regular or beats
+    local list = beats
     busy = true
     update()
     local ok, message = pcall(function()
-        if mode == 3 then
+        if mode == 'ClickAudio' then
             local audible = audible_beats(list, true)
             assert(#audible > 0, '选中范围内没有可导出的拍点。')
             local folder = fusion:RequestDir(source:match('^(.*)/[^/]+$'))
@@ -347,13 +344,12 @@ function window.On.Create.Clicked()
 end
 
 for index, id in ipairs(modeButtons) do
-    local mode = index - 1
+    local mode = id
     window.On[id].Clicked = function()
         selectedMode = mode
         update()
     end
 end
-window.On.Regular.Toggled = update
 window.On[windowID].Close = function() dispatcher:ExitLoop() end
 update()
 window:Show()
