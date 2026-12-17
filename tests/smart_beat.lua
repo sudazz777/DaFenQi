@@ -53,7 +53,9 @@ launch()
 assert(not items.Choose and not items.Drum.Enabled)
 events.DetectTimeline.Clicked()
 assert(not items.OddBeats and not items.EvenBeats and not items.AllBeats)
-assert(items.Downbeats.Checked and items.Drum.Enabled and items.Create.Enabled)
+assert(not items.Downbeats and not items.ClickAudio and not tools.write_clicks)
+assert(items.Regular.Checked and items.Drum.Enabled and items.Create.Enabled)
+assert(items.Stats.Text:find("整首 12 个重拍"))
 events.Create.Clicked()
 assert(existing[0] and existing[250] and not existing[13] and existing[150].customData=='manual')
 existing = {}
@@ -63,7 +65,7 @@ tl.GetCurrentTimecode = value('01:00:07:00')
 events.Create.Clicked()
 assert(existing[0] and existing[100] and existing[150] and not existing[163] and existing[250])
 events.Create.Clicked()
-assert(items.Status.Text:find('已有 6 个'))
+assert(items.Status.Text:find('已有 12 个'))
 existing = {}
 items.Tempo.Text='99.39'
 events.Create.Clicked()
@@ -77,6 +79,8 @@ events.Create.Clicked()
 assert(not next(existing) and items.Status.Text:find('解锁'))
 tl.GetIsTrackLocked=value(false)
 tl.GetCurrentTimecode=value('01:00:08:00')
+events.Drum.Clicked()
+assert(not items.Drum.Checked and items.Status.Text:find('自动定位'))
 events.Drum.Clicked()
 assert(not items.Drum.Checked and items.Status.Text:find('播放头'))
 events.DetectTimeline.Clicked()
@@ -113,3 +117,33 @@ events.Drum.Clicked()
 items.Tempo.Text='99'
 events.Create.Clicked()
 assert(copyMarks[211] and existing[211] and copyMarks[150].customData=='manual')
+
+-- Irregular 4/4: extra hits inside a bar and a missed bar.
+local points = {0,2,2.5,4,8,10,12,14,16,18,20,22}
+local fit = tools.fit_bars(points,120)
+assert(fit.meter==4 and fit.bpm==120)
+local steady=tools.steady_grid(fit,24)
+assert(#steady==12 and math.abs(steady[4]-6)<1e-8 and math.abs(steady[3]-4)<1e-8)
+local anchored=tools.steady_grid(fit,24,5.25,100)
+assert(anchored[3]==5.25 and math.abs(anchored[4]-7.65)<1e-6)
+assert(tools.fit_bars({0,2},120)==nil)
+assert(tools.fit_bars({0,1.5,3,4.5,6},120).meter==3)
+local long=tools.plan(tools.steady_grid({period=5/3,origin=0.22,meter=4},177),25,4425)
+assert(#long==107 and long[1].frame==6)
+for i=2,#long do
+    local gap=long[i].frame-long[i-1].frame
+    assert(gap==41 or gap==42)
+end
+tools.detect=value({times=points,indices={1,5,6,9,17,21,25,29,33,37,41,45},bpm=120})
+items.Sync.Checked=false
+events.DetectTimeline.Clicked()
+existing={}
+items.Regular.Checked=false
+events.Regular.Toggled()
+events.Create.Clicked()
+assert(existing[63] and not existing[150])
+existing={}
+items.Regular.Checked=true
+events.Regular.Toggled()
+events.Create.Clicked()
+assert(not existing[63] and existing[150])

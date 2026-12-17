@@ -79,8 +79,63 @@ function M.playhead(timeline, fps)
     return timeline:GetStartFrame() + (frames(current) - frames(start)) % day, current
 end
 
--- Re-anchor only predicted bar starts. Preserve the model's timing unless
--- the editor explicitly supplies a fixed tempo. Never insert missing bars.
+-- Score whole-bar periods by both adjacent gaps and phase across the song.
+-- A dense cluster of extra predictions should not set the bar length.
+function M.fit_bars(times, estimate)
+    if #times < 3 then return nil end
+    local best, score = nil, -math.huge
+    local tau = 2 * math.pi
+    for _, meter in ipairs({4, 3, 2, 6}) do
+        for bpm = 45, 210 do
+            local period = 60 * meter / bpm
+            local tolerance = math.min(0.10, period * 0.06)
+            local count = 0
+            for i=2,#times do
+                local error = math.abs(times[i]-times[i-1]-period)
+                if error < tolerance then count = count + 1 - (error/tolerance)^2 end
+            end
+            if count > 0 then
+                local x, y = 0, 0
+                for _, time in ipairs(times) do
+                    local angle = tau * (time % period) / period
+                    x, y = x + math.cos(angle), y + math.sin(angle)
+                end
+                local coherence = math.sqrt(x*x + y*y) / #times
+                local value = count/(#times-1) + 0.65*coherence
+                    - 0.12*math.abs(math.log(bpm/estimate))
+                if value > score then
+                    score = value
+                    best = {period=period, meter=meter, bpm=bpm,
+                        origin=math.atan2(y,x)*period/tau}
+                end
+            end
+        end
+    end
+    if not best then return nil end
+    -- Refine the origin using only peaks near the winning phase.
+    local offsets = {}
+    for _,time in ipairs(times) do
+        local d = (time-best.origin+best.period/2)%best.period-best.period/2
+        if math.abs(d) <= math.min(0.15,best.period/5) then offsets[#offsets+1]=d end
+    end
+    if #offsets < 2 then return nil end
+    table.sort(offsets)
+    best.origin = best.origin + offsets[math.ceil(#offsets/2)]
+    return best
+end
+
+function M.steady_grid(fit, duration, anchor, tempo)
+    local period = tempo and 60*fit.meter/tempo or fit.period
+    local origin = anchor or fit.origin
+    local result = {}
+    -- Round each absolute position only in plan(), never round the period.
+    for i=math.ceil(-origin/period-1e-9), math.ceil((duration-origin)/period-1e-9)-1 do
+        result[#result+1] = math.max(0,origin+i*period)
+    end
+    return result
+end
+
+-- Without a fixed tempo, keep the original relative downbeat times.
 function M.align(times, indices, anchor, tempo)
     local nearest = 1
     for i, t in ipairs(times) do
@@ -104,63 +159,6 @@ function M.plan(beats, fps, sourceFrames)
         end
     end
     return result
-end
-
-local silence = string.rep('\0', 8192)
-
-local function integer(n, size)
-    local bytes = {}
-    for i = 1, size do
-        bytes[i] = string.char(n % 256)
-        n = math.floor(n / 256)
-    end
-    return table.concat(bytes)
-end
-
-function M.write_clicks(path, beats)
-    local rate, size = 44100, 1102
-    local samples = math.ceil(beats[#beats] * rate) + size + 1
-    assert(samples * 2 + 36 < 2 ^ 32, '音频长度超过 WAV 文件限制。')
-    local probe = io.open(path, 'rb')
-    if probe then probe:close(); error('请使用尚不存在的文件名。') end
-    local file = assert(io.open(path, 'wb'), '无法创建拍子音频。')
-    local function write(bytes) assert(file:write(bytes), '写入拍子音频失败。') end
-    local ok, err = pcall(function()
-        write('RIFF' .. integer(36 + samples * 2, 4) .. 'WAVEfmt ' .. integer(16, 4)
-            .. integer(1, 2) .. integer(1, 2) .. integer(rate, 4) .. integer(rate * 2, 4)
-            .. integer(2, 2) .. integer(16, 2) .. 'data' .. integer(samples * 2, 4))
-        local click = {}
-        for i = 0, size - 1 do
-            local sample = math.floor(18000 * math.sin(2 * math.pi * 1400 * i / rate) * (1 - i / size) ^ 3)
-            click[#click + 1] = integer(sample, 2)
-        end
-        click = table.concat(click)
-        local position = 0
-        local function pad(target)
-            local bytes = (target - position) * 2
-            while bytes > 0 do
-                local chunk = math.min(bytes, #silence)
-                write(silence:sub(1, chunk))
-                bytes = bytes - chunk
-            end
-            position = target
-        end
-        for _, beat in ipairs(beats) do
-            local start = math.floor(beat * rate + 0.5)
-            if start >= position then
-                pad(start)
-                write(click)
-                position = position + size
-            end
-        end
-        pad(samples)
-        assert(file:flush(), '无法写完拍子音频。')
-    end)
-    local closed = file:close()
-    if not ok or not closed then
-        os.remove(path)
-        error(ok and '无法保存拍子音频。' or err, 0)
-    end
 end
 
 return M
