@@ -63,12 +63,46 @@ end
 
 local colors = {'Blue', 'Cyan', 'Green', 'Yellow', 'Red', 'Pink', 'Purple', 'Fuchsia'}
 
-function M.plan(beats, fps, left, duration, mode)
+-- Timecode labels use nominal FPS. Subtract the start label before adding the
+-- timeline's actual start frame, including for drop-frame and midnight rollover.
+function M.playhead(timeline, fps)
+    local nominal = math.floor(fps + 0.5)
+    local start, current = timeline:GetStartTimecode() or '', timeline:GetCurrentTimecode() or ''
+    local setting = tostring(timeline:GetSetting('timelineDropFrameTimecode'))
+    local df = setting == '1' or setting == 'true' or (start .. current):find(';')
+    assert(not df or nominal % 30 == 0, '无法确认丢帧时间码。')
+    local drop = df and nominal / 15 or 0
+    local function frames(tc)
+        local h, m, s, f = tc:match('^(%d+):(%d+):(%d+)[:;](%d+)$')
+        assert(h and tonumber(m) < 60 and tonumber(s) < 60 and tonumber(f) < nominal,
+            '无法读取播放头时间码。')
+        local minutes = tonumber(h) * 60 + tonumber(m)
+        return (minutes * 60 + tonumber(s)) * nominal + tonumber(f)
+            - drop * (minutes - math.floor(minutes / 10))
+    end
+    local day = nominal * 86400 - drop * 1296
+    return timeline:GetStartFrame() + (frames(current) - frames(start)) % day, current
+end
+
+-- Generate from the fixed source frame in both directions. Round only in plan()
+-- so non-integer beat intervals never accumulate frame rounding errors.
+function M.drum_beats(anchor, fps, sourceFrames, bpm)
+    assert(bpm and bpm > 0 and bpm <= fps * 60, '请输入有效的正数 BPM，每帧最多一个鼓点。')
+    assert(anchor >= 0 and anchor < sourceFrames, '鼓点超出音乐范围，请重新定位。')
+    local step = fps * 60 / bpm
+    local beats = {}
+    for n = -math.floor(anchor / step), math.ceil((sourceFrames - anchor) / step) - 1 do
+        beats[#beats + 1] = (anchor + n * step) / fps
+    end
+    return beats
+end
+
+function M.plan(beats, fps, sourceFrames, mode)
     local result, used = {}, {}
     for index, beat in ipairs(beats) do
         if mode == 0 or (index - 1) % 2 == mode - 1 then
             local frame = math.floor(beat * fps + 0.5)
-            if frame >= left and frame < left + duration and not used[frame] then
+            if frame >= 0 and frame < sourceFrames and not used[frame] then
                 used[frame] = true
                 result[#result + 1] = {frame = frame, color = colors[(index - 1) % #colors + 1], index = index}
             end

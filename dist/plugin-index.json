@@ -20,7 +20,7 @@
     {
       "id": "smart-beat",
       "name": "智能踩点助手",
-      "version": "1.1.3",
+      "version": "1.2.0",
       "entry": "智能踩点助手.lua",
       "package": "smart-beat-macos.zip",
       "runtime": "host-lua",
@@ -34,9 +34,9 @@
       ],
       "firstInstallBytes": 11300000,
       "estimatedInstalledBytes": 15000000,
-      "sha256": "4e5ad65f753b45547758e08b2d8f8312e187087eb221145a5ba574de583ac0e8",
-      "packageBytes": 11295178,
-      "entrySha256": "f5cf622d42210d77d9261eec7416f714e78b268005ee5571daad77905608d4f1"
+      "sha256": "4ab1bd52361a7478e884ade079be2813c7bcd4e83b0664f0e2c8b26b97534ffb",
+      "packageBytes": 11296846,
+      "entrySha256": "c50e585db697551210ee6221ca178a3af3b072ae925ad9dc78661218b6b22857"
     },
     {
       "id": "srt-subtitle-style-presets",
