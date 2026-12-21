@@ -8,7 +8,7 @@ function self:AddInput(_,key,opts)
 end
 function self:AddOutput() return {Set=function(s,_,result) s.result=result end} end
 function Pixel() return {} end
-dofile("plugins/自制特效/effects/杏白渐变/ApricotInk.fuse")
+dofile("plugins/自制特效/effects/文字渐变/ApricotInk.fuse")
 Create()
 for n,where in ipairs({"Top","Bottom"}) do
     for i,name in ipairs({"Red","Green","Blue"}) do
@@ -21,7 +21,7 @@ local img={Width=13,Height=23}
 function img:GetPixel(x,y,p)
     p.A=(y==11 or x==0) and 0 or (x==1 and 0.35 or 1)
 end
-function img:Copy()
+function img:CopyOf()
     local copy={count=0}
     function copy:SetPixel(x,y,p)
         self.count=self.count+1
@@ -30,10 +30,13 @@ function img:Copy()
     return copy
 end
 InInk.GetValue=function() return img end
+local request={IsPreCalc=function() return false end,IsStampOnly=function() return false end}
 local function run(center,width,top,bottom)
+    Center.Value=center
+    Feather.Value=width
     Hold.Value=center-width/2
     WhiteAt.Value=center+width/2
-    Process({})
+    Process(request)
     local frame=OutInk.result
     assert(frame.count==12*22)
     for y=0,22 do
@@ -56,6 +59,7 @@ local function run(center,width,top,bottom)
     return frame[13*22+2][1]-frame[2][1]
 end
 run(0.385,0.63,{1,220/255,188/255},{1,1,1})
+Direct.Value=1
 TopR.Value,TopG.Value,TopB.Value=1,0.1,0.3
 BottomR.Value,BottomG.Value,BottomB.Value=0,0.75,0.9
 local a,b={1,0.1,0.3},{0,0.75,0.9}
@@ -74,3 +78,12 @@ Warmth.Value=0.4
 run(0.3,2,a,b)
 TopR.Value,TopG.Value,TopB.Value=0,0.75,0.9
 run(0.5,0.63,b,b)
+
+-- No pixel reads during either metadata-only request.
+function img:GetPixel() error("unexpected image access") end
+for _,flag in ipairs({"IsStampOnly","IsPreCalc"}) do
+    local r=setmetatable({[flag]=function() return true end},{__index=request})
+    OutInk.result=nil
+    Process(r)
+    assert(OutInk.result==img)
+end

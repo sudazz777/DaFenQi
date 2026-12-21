@@ -6,7 +6,7 @@ FuRegisterClass("ApricotInk", CT_Tool, {
     REG_NoObjMatCtrls=true, REG_NoMotionBlurCtrls=true,
 })
 function Create()
-    InInk=self:AddInput("Input","Input",{LINKID_DataType="Image",LINK_Main=1})
+    InInk=self:AddInput("Input","Input",{LINKID_DataType="Image",LINK_Main=1,INP_AcceptsDoD=false})
     local function slider(label,key,d)
         return self:AddInput(label,key,{LINKID_DataType="Number",
             INPID_InputControl="SliderControl",INP_Default=d,INP_MinScale=0,INP_MaxScale=1,
@@ -30,6 +30,14 @@ function Create()
     end
     TopR,TopG,TopB=color("顶部颜色","Top",1,1,220/255,188/255)
     BottomR,BottomG,BottomB=color("底部颜色","Bottom",2,1,1,1)
+    -- Direct parameters avoid rebuilding expression modifiers on reset.
+    -- Older saved macros still drive Hold and WhiteAt, including their keyframes.
+    Direct=self:AddInput("Direct Controls","DirectControls",{LINKID_DataType="Number",
+        INPID_InputControl="CheckboxControl",IC_Visible=false,INP_Default=0,INP_Integer=true})
+    Center=slider("渐变位置","GradientCenter",0.385)
+    Feather=self:AddInput("渐变羽化","GradientWidth",{LINKID_DataType="Number",
+        INPID_InputControl="SliderControl",INP_Default=0.63,INP_MinScale=0,INP_MaxScale=3,
+        INP_MinAllowed=0,INP_MaxAllowed=3})
     OutInk=self:AddOutput("Output","Output",{LINKID_DataType="Image",LINK_Main=1})
 end
 
@@ -185,8 +193,15 @@ end
 
 local function render(img,req)
     local strength=readControl(Warmth,req,1)
-    local hold=readControl(Hold,req,0.07,-1.5,1)
-    local white=max(hold,readControl(WhiteAt,req,0.7,0,2.5))
+    local hold,white
+    if readControl(Direct,req,0)>0.5 then
+        local center=readControl(Center,req,0.385)
+        local half=readControl(Feather,req,0.63,0,3)*0.5
+        hold,white=center-half,center+half
+    else
+        hold=readControl(Hold,req,0.07,-1.5,1)
+        white=max(hold,readControl(WhiteAt,req,0.7,0,2.5))
+    end
     local bands,gaps,left,right,runs=measure(img,readControl(AutoLines,req,1)>0.5,
                                              readControl(Separation,req,0.5))
     if not bands then return img end
@@ -196,7 +211,7 @@ local function render(img,req)
     local dg=readControl(TopG,req,220/255)-bg
     local db=readControl(TopB,req,188/255)-bb
     local function rgb(t) return br+t*dr,bg+t*dg,bb+t*db end
-    local out=img:Copy()
+    local out=img:CopyOf()
     if not out then return img end
     local p=Pixel()
     local idx=1
@@ -244,6 +259,11 @@ end
 function Process(req)
     local received,img=pcall(function() return InInk:GetValue(req) end)
     if not received or not img then return end
+    -- During a rebuild the host can request metadata with no image storage.
+    if req:IsPreCalc() or req:IsStampOnly() then
+        OutInk:Set(req,img)
+        return
+    end
     if not img.Width or not img.Height or img.Width<=0 or img.Height<=0 then
         OutInk:Set(req,img)
         return

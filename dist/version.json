@@ -10,7 +10,7 @@
     {
       "id": "custom-effects",
       "name": "自制特效",
-      "version": "1.0.4",
+      "version": "1.0.5",
       "entry": "自制特效.lua",
       "package": "custom-effects-macos.zip",
       "runtime": "host-lua",
@@ -21,11 +21,12 @@
         "d6cecbc4e0508b9d099d8b27168a8b45771d75c17a1f839ae8b08b72fc1bb37e": "1.0.0",
         "d7d4dd35eeddc74de2a5d1ebe50c69884e5c753d296803eeffe90c652094ef99": "1.0.1",
         "f4273bb491d7fe5c8982d16851f77807ac089913154bee35ef97866839cef889": "1.0.2",
-        "aa82a1ffa1e31b4923674e94505586aed0b72213eda263044cfa6fb3f80fdf3c": "1.0.3"
+        "aa82a1ffa1e31b4923674e94505586aed0b72213eda263044cfa6fb3f80fdf3c": "1.0.3",
+        "d6045a0eb743f4ce8dacca166f678f9f25780fe54ec0f91e00917683f1370cb6": "1.0.4"
       },
-      "sha256": "9de21d7e64aeb1d817de1590ea6a4bc3ab15ad55f2b2324602606ac743baa221",
-      "packageBytes": 112829,
-      "entrySha256": "d6045a0eb743f4ce8dacca166f678f9f25780fe54ec0f91e00917683f1370cb6"
+      "sha256": "9ccf3b0cde8d7b8facd97eb41e0c39543d52d67ad01268b74ae435c0b0660d3e",
+      "packageBytes": 117886,
+      "entrySha256": "05ceee1fca13bea6c2f3b97e1dd21c69951fa4b1c10d0ed7fb4622ce9b5005d0"
     },
     {
       "id": "optimized-media",

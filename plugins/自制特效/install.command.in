@@ -15,22 +15,31 @@ known_previous() {
         ApricotInk.fuse)
             case "$actual" in
                 a9366bdd512a15b0a68c9d5f47008cf5ef96239951ac308bf894bf865c638cc6|\
-                411889310ca0c8cd89189002a86428118ef4966ea068294eedd3e7d910d7614e) return 0 ;;
+                411889310ca0c8cd89189002a86428118ef4966ea068294eedd3e7d910d7614e|\
+                f13f76cbcbd2371fe93bffd7ed3db952e4419a900fccbd21d4d6cc98856389ad) return 0 ;;
             esac ;;
         杏白渐变.setting|浅杏渐白.setting)
             case "$actual" in
                 fdb9d3530abb4275da7a1868ba14800fc911595607e3fb313219f22cc9700e5f|\
                 a4af307d0da24e51d233cdfd4f1224bc6b0727b4743e88655278a2a9101e72fd|\
                 835a00e6112c2509fd8edea13731457fd1b1c4d962245c6c4d065be5a9a67519|\
-                6fab39c436eb712b911a3a14ac02f2a5e6805a5b271e494370b056ea1815c954) return 0 ;;
+                6fab39c436eb712b911a3a14ac02f2a5e6805a5b271e494370b056ea1815c954|\
+                ae884117269a2f5fc52341852b43303aaab934670cd9ae262aa9109d33e82b3d) return 0 ;;
             esac ;;
         自制特效.lua)
             case "$actual" in
                 d6cecbc4e0508b9d099d8b27168a8b45771d75c17a1f839ae8b08b72fc1bb37e|\
                 d7d4dd35eeddc74de2a5d1ebe50c69884e5c753d296803eeffe90c652094ef99|\
                 f4273bb491d7fe5c8982d16851f77807ac089913154bee35ef97866839cef889|\
-                aa82a1ffa1e31b4923674e94505586aed0b72213eda263044cfa6fb3f80fdf3c) return 0 ;;
+                aa82a1ffa1e31b4923674e94505586aed0b72213eda263044cfa6fb3f80fdf3c|\
+                d6045a0eb743f4ce8dacca166f678f9f25780fe54ec0f91e00917683f1370cb6) return 0 ;;
             esac ;;
+        杏白渐变.large.png) [[ "$actual" == "3f410f7a7e0d9a80428e5b12cfcb724b811a057df67a005676649057439eddc0" ]] && return 0 ;;
+        杏白渐变.large@2x.png) [[ "$actual" == "99c0a7c5ef42fa3c3f74cace5c2db445ba42ab3b58f94239248d05d1ba125fad" ]] && return 0 ;;
+        杏白渐变.small.png) [[ "$actual" == "59413a4810ed330da69304316b88b7d82030d4bfca4f7a7c3afb35b054649570" ]] && return 0 ;;
+        杏白渐变.small@2x.png) [[ "$actual" == "719f3c68575febd8749cda4f6820479ba36c2403db2f289408e379a0531b2698" ]] && return 0 ;;
+        杏白渐变.wide.png) [[ "$actual" == "680e9845ffa524f8044afb5ace0affdf9c9076e7a33f83cce1b4c258c4d54ed3" ]] && return 0 ;;
+        杏白渐变.wide@2x.png) [[ "$actual" == "4140c97a63fde4ab99f75eaa90b055fd28362ad25605ca1b91b37bb5e16bc106" ]] && return 0 ;;
     esac
     return 1
 }
@@ -88,7 +97,7 @@ else
             known_previous "$dst" || fail "安装文件已变化 $dst"
             if [[ -z "$saved" ]]; then
                 mkdir -p "$backups"
-                saved="$(mktemp -d "$backups/custom-effects-before-1.0.4.XXXXXXXX")"
+                saved="$(mktemp -d "$backups/custom-effects-before-1.0.5.XXXXXXXX")"
                 echo "旧版备份保存在 $saved"
             fi
             mkdir -p "$saved/${rel%/*}"
@@ -101,14 +110,19 @@ else
         fi
         cmp -s "${rel##*/}" "$dst" || fail "文件校验失败 $dst"
     done
-    # Migrate only an identical, previously installed standalone template.
-    trap - EXIT
-    for old in "$fusion/Templates/Edit/Effects/浅杏渐白.setting" "$fusion/Templates/Edit/Effects/SEN/浅杏渐白.setting"; do
-        if [[ -f "$old" && ! -L "$old" ]] && { cmp -s "$old" "杏白渐变.setting" || known_previous "$old"; }; then
+    # Archive only the exact template and thumbnails shipped under earlier names.
+    for rel in Templates/Edit/Effects/{,SEN/}浅杏渐白.setting Templates/Edit/Effects/SEN/杏白渐变.{setting,wide.png,wide@2x.png,small.png,small@2x.png,large.png,large@2x.png}; do
+        dst="$fusion/$rel"
+        if [[ -f "$dst" && ! -L "$dst" ]] && known_previous "$dst"; then
             mkdir -p "$backups"
-            saved="$(mktemp -d "$backups/standalone.XXXXXXXX")"
-            mv "$old" "$saved/"
+            if [[ -z "$saved" ]]; then
+                saved="$(mktemp -d "$backups/custom-effects-before-1.0.5.XXXXXXXX")"
+            fi
+            mkdir -p "$saved/${rel%/*}"
+            replaced+=("$rel")
+            mv "$dst" "$saved/$rel"
         fi
     done
-    echo "自制特效已安装。重启后打开剪辑页的「工具箱 → 特效 → SEN」。"
+    trap - EXIT
+    echo "自制特效已安装。重启后打开剪辑页的「工具箱 → 特效 → SEN → 文字渐变」。"
 fi

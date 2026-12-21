@@ -16,11 +16,11 @@ struct CollectionTest {
         let bytes = try Data(contentsOf: local.bundledArchive(item))
         let base = local.scripts.deletingLastPathComponent().deletingLastPathComponent()
         let effects = base.appendingPathComponent("Templates/Edit/Effects")
-        let target = effects.appendingPathComponent("SEN/杏白渐变.setting")
+        let target = effects.appendingPathComponent("SEN/文字渐变.setting")
         let old = effects.appendingPathComponent("浅杏渐白.setting")
         let other = effects.appendingPathComponent("SEN/Other.setting")
         let fuse = base.appendingPathComponent("Fuses/ApricotInk.fuse")
-        let icon = effects.appendingPathComponent("SEN/杏白渐变.wide@2x.png")
+        let icon = effects.appendingPathComponent("SEN/文字渐变.wide@2x.png")
         try fm.createDirectory(at: other.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("keep".utf8).write(to: other)
         try Data("different".utf8).write(to: target)
@@ -30,12 +30,13 @@ struct CollectionTest {
         } catch is ManagerError {}
         precondition(!fm.fileExists(atPath: fuse.path))
         try fm.removeItem(at: target)
-        let src = root.appendingPathComponent("plugins/自制特效/effects/杏白渐变")
-        try fm.copyItem(at: src.appendingPathComponent(target.lastPathComponent), to: old)
+        let src = root.appendingPathComponent("plugins/自制特效/effects/文字渐变")
+        try Data("custom".utf8).write(to: old)
         for _ in 0..<2 {
             _ = try local.run(item, bytes: bytes, removing: false)
             precondition(local.installed(item, comparing: catalog.plugins) == item.version)
-            precondition(!fm.fileExists(atPath: old.path))
+            let unchanged = try Data(contentsOf: old)
+            precondition(unchanged == Data("custom".utf8))
             for file in [fuse, target, icon] {
                 precondition(fm.contentsEqual(atPath: file.path, andPath: src.appendingPathComponent(file.lastPathComponent).path))
             }
