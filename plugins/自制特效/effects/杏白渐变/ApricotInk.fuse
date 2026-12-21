@@ -10,14 +10,26 @@ function Create()
     local function slider(label,key,d)
         return self:AddInput(label,key,{LINKID_DataType="Number",
             INPID_InputControl="SliderControl",INP_Default=d,INP_MinScale=0,INP_MaxScale=1,
-            INP_MinAllowed=key=="Hold" and -0.5 or 0,INP_MaxAllowed=key=="WhiteAt" and 1.5 or 1})
+            INP_MinAllowed=key=="Hold" and -1.5 or 0,INP_MaxAllowed=key=="WhiteAt" and 2.5 or 1})
     end
     AutoLines=self:AddInput("自动分行","AutoLines",{LINKID_DataType="Number",
         INPID_InputControl="CheckboxControl",INP_Default=1,INP_Integer=true})
     Separation=slider("分行灵敏度","Separation",0.5)
-    Warmth=slider("杏色浓度","Warmth",1)
+    Warmth=slider("顶部色浓度","Warmth",1)
     Hold=slider("顶部留色","Hold",0.07)
     WhiteAt=slider("变白位置","WhiteAt",0.7)
+    local function color(label,key,group,r,g,b)
+        local function channel(suffix,id,default)
+            return self:AddInput(label..suffix,key..suffix,{
+                LINKID_DataType="Number",INPID_InputControl="ColorControl",
+                ICS_Name=id==0 and label or nil,CLRC_ShowWheel=false,
+                IC_ControlGroup=group,IC_ControlID=id,INP_Default=default,
+                INP_MinAllowed=0,INP_MaxAllowed=1,INP_MinScale=0,INP_MaxScale=1})
+        end
+        return channel("Red",0,r),channel("Green",1,g),channel("Blue",2,b)
+    end
+    TopR,TopG,TopB=color("顶部颜色","Top",1,1,220/255,188/255)
+    BottomR,BottomG,BottomB=color("底部颜色","Bottom",2,1,1,1)
     OutInk=self:AddOutput("Output","Output",{LINKID_DataType="Image",LINK_Main=1})
 end
 
@@ -173,11 +185,17 @@ end
 
 local function render(img,req)
     local strength=readControl(Warmth,req,1)
-    local hold=readControl(Hold,req,0.07,-0.5,1)
-    local white=max(hold,readControl(WhiteAt,req,0.7,0,1.5))
+    local hold=readControl(Hold,req,0.07,-1.5,1)
+    local white=max(hold,readControl(WhiteAt,req,0.7,0,2.5))
     local bands,gaps,left,right,runs=measure(img,readControl(AutoLines,req,1)>0.5,
                                              readControl(Separation,req,0.5))
     if not bands then return img end
+    -- Interpolate straight RGB once per row, then premultiply by the original alpha.
+    local br,bg,bb=readControl(BottomR,req,1),readControl(BottomG,req,1),readControl(BottomB,req,1)
+    local dr=readControl(TopR,req,1)-br
+    local dg=readControl(TopG,req,220/255)-bg
+    local db=readControl(TopB,req,188/255)-bb
+    local function rgb(t) return br+t*dr,bg+t*dg,bb+t*db end
     local out=img:Copy()
     if not out then return img end
     local p=Pixel()
@@ -192,11 +210,12 @@ local function render(img,req)
         local g=gaps[idx]
         local factor=tint(bands[idx],row)
         local cross=g and row>=g.a
-        local nextFactor=cross and tint(bands[idx+1],row) or factor
+        local red,green,blue=rgb(factor)
+        local nr,ng,nb
+        if cross then nr,ng,nb=rgb(tint(bands[idx+1],row)) end
         local y=img.Height-row
         local spans,j=runs[row],1
         local first=spans and spans[1]
-        local green,blue=1-factor*(35/255),1-factor*(67/255)
         for x=left[row],right[row] do
             if first and x>=first then
                 p.A=1
@@ -206,11 +225,12 @@ local function render(img,req)
             end
             local a=p.A
             if a>0 then
-                p.R=a
                 if cross and row>(g.split and g.split[x] or g.m) then
-                    p.G=a*(1-nextFactor*(35/255))
-                    p.B=a*(1-nextFactor*(67/255))
+                    p.R=a*nr
+                    p.G=a*ng
+                    p.B=a*nb
                 else
+                    p.R=a*red
                     p.G=a*green
                     p.B=a*blue
                 end
