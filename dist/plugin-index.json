@@ -2,6 +2,19 @@
   "schema": 1,
   "plugins": [
     {
+      "id": "custom-effects",
+      "name": "自制特效",
+      "version": "1.0.0",
+      "entry": "自制特效.lua",
+      "package": "custom-effects-macos.zip",
+      "runtime": "host-lua",
+      "install": "一键安装.command",
+      "uninstall": "一键卸载.command",
+      "sha256": "682bc7843cc17982eb17ea40aecf923f9810e5a3e29759a251c20f125cf59c21",
+      "packageBytes": 109631,
+      "entrySha256": "d6cecbc4e0508b9d099d8b27168a8b45771d75c17a1f839ae8b08b72fc1bb37e"
+    },
+    {
       "id": "optimized-media",
       "name": "优化媒体检测",
       "version": "1.0.1",

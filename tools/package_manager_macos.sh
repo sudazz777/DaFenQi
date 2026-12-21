@@ -10,7 +10,7 @@ app="$volume/$app_title.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Resources/dist" "$(dirname "$output")"
 cp "$repository/manager/Info.plist" "$app/Contents/"
 cp "$repository/dist/plugin-index.json" "$app/Contents/Resources/dist/"
-for name in DaFenQi-macOS.zip smart-beat-macos.zip srt-to-plain-text.zip srt-subtitle-style-presets.zip subtitle-search-macos.zip; do
+for name in DaFenQi-macOS.zip smart-beat-macos.zip srt-to-plain-text.zip srt-subtitle-style-presets.zip subtitle-search-macos.zip custom-effects-macos.zip; do
     cp "$repository/dist/$name" "$app/Contents/Resources/dist/"
 done
 /usr/bin/swiftc -target arm64-apple-macos13.0 -swift-version 5 -O -module-cache-path "$build/module-cache" \

@@ -1,0 +1,69 @@
+#!/bin/bash
+set -euo pipefail
+action='@ACTION@'
+cd "$(dirname "$0")"
+root="${HOME:?}/Library/Application Support"
+fusion="$root/Blackmagic Design/DaVinci Resolve/Fusion"
+backups="$root/DaFenQiManager/backups"
+paths=(@PATHS@)
+fail() { echo "$1" >&2; exit 1; }
+[[ "$action" == install || "$action" == uninstall ]] || fail "无效操作。"
+for rel in "${paths[@]}"; do
+    src="${rel##*/}"
+    dst="$fusion/$rel"
+    [[ -f "$src" && ! -L "$src" ]] || fail "缺少安装文件 $src"
+    [[ ! -L "$dst" ]] || fail "目标为符号链接，已停止操作 $dst"
+    if [[ -e "$dst" ]]; then
+        [[ -f "$dst" ]] || fail "目标不是普通文件 $dst"
+        if ! cmp -s "$src" "$dst"; then
+            if [[ "$action" == install || "$rel" == Scripts/* ]]; then
+                fail "已有不同版本，请先备份并移开 $dst"
+            fi
+            echo "保留已修改文件 $dst"
+        fi
+    fi
+done
+
+if [[ "$action" == uninstall ]]; then
+    mkdir -p "$backups"
+    backup="$(mktemp -d "$backups/custom-effects.XXXXXXXX")"
+    for rel in "${paths[@]}"; do
+        dst="$fusion/$rel"
+        if [[ -f "$dst" ]] && cmp -s "${rel##*/}" "$dst"; then
+            mv "$dst" "$backup/"
+        fi
+    done
+    echo "卸载备份保存在 $backup"
+else
+    # Publish the manager entry last. Roll back only newly created, unchanged files.
+    added=()
+    rollback() {
+        local rel dst
+        for rel in "${added[@]+"${added[@]}"}"; do
+            dst="$fusion/$rel"
+            if [[ -f "$dst" && ! -L "$dst" ]] && cmp -s "${rel##*/}" "$dst"; then
+                rm -f "$dst"
+            fi
+        done
+    }
+    trap rollback EXIT
+    for rel in "${paths[@]}"; do
+        dst="$fusion/$rel"
+        mkdir -p "${dst%/*}"
+        if [[ ! -e "$dst" ]]; then
+            cp -n "${rel##*/}" "$dst"
+            added+=("$rel")
+        fi
+        cmp -s "${rel##*/}" "$dst" || fail "文件校验失败 $dst"
+    done
+    # Migrate only an identical, previously installed standalone template.
+    trap - EXIT
+    for old in "$fusion/Templates/Edit/Effects/浅杏渐白.setting" "$fusion/Templates/Edit/Effects/SEN/浅杏渐白.setting"; do
+        if [[ -f "$old" && ! -L "$old" ]] && cmp -s "$old" "杏白渐变.setting"; then
+            mkdir -p "$backups"
+            saved="$(mktemp -d "$backups/standalone.XXXXXXXX")"
+            mv "$old" "$saved/"
+        fi
+    done
+    echo "自制特效已安装。重启后打开剪辑页的「工具箱 → 特效 → SEN」。"
+fi

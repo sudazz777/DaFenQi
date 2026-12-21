@@ -1,0 +1,174 @@
+-- Apricot Ink. All spatial measurements are derived from the current alpha.
+FuRegisterClass("ApricotInk", CT_Tool, {
+    REGS_Name="Apricot Ink", REGS_Category="Fuses\\Color",
+    REGS_OpIconString="AInk", REG_Version=1,
+    REG_OpNoMask=true, REG_NoBlendCtrls=true,
+    REG_NoObjMatCtrls=true, REG_NoMotionBlurCtrls=true,
+})
+function Create()
+    InInk=self:AddInput("Input","Input",{LINKID_DataType="Image",LINK_Main=1})
+    local function slider(label,key,d)
+        return self:AddInput(label,key,{LINKID_DataType="Number",
+            INPID_InputControl="SliderControl",INP_Default=d,INP_MinScale=0,INP_MaxScale=1,
+            INP_MinAllowed=0,INP_MaxAllowed=1})
+    end
+    AutoLines=self:AddInput("自动分行","AutoLines",{LINKID_DataType="Number",
+        INPID_InputControl="CheckboxControl",INP_Default=1,INP_Integer=true})
+    Separation=slider("分行灵敏度","Separation",0.5)
+    Warmth=slider("杏色浓度","Warmth",1)
+    Hold=slider("顶部留色","Hold",0.07)
+    WhiteAt=slider("变白位置","WhiteAt",0.7)
+    OutInk=self:AddOutput("Output","Output",{LINKID_DataType="Image",LINK_Main=1})
+end
+
+local min,max,floor,abs=math.min,math.max,math.floor,math.abs
+-- Rows are numbered from the top, independently of Fusion's bottom-up Y axis.
+local function measure(img,auto,sensitivity)
+    local w,h=img.Width,img.Height
+    local p=Pixel()
+    local hist,left,right={},{},{}
+    local peak,total=0,0
+    for row=1,h do
+        local mass,l,r=0,w,-1
+        local y=h-row
+        for x=0,w-1 do
+            img:GetPixel(x,y,p)
+            local a=p.A
+            if a>0 then
+                mass=mass+a
+                if x<l then l=x end
+                r=x
+            end
+        end
+        peak=max(peak,mass)
+        total=total+mass
+        hist[row],left[row],right[row]=mass,l,r
+    end
+    if peak<=0 or total>=w*h*0.99999 then return nil end
+    local lo,hi=1,h
+    local edge=peak*0.003
+    while hist[lo]<edge do lo=lo+1 end
+    while hist[hi]<edge do hi=hi-1 end
+    local gaps={}
+    if auto then
+        local cut=peak*(0.07+0.32*sensitivity)
+        local cores={}
+        local k=lo
+        while k<=hi do
+            if hist[k]>=cut then
+                local start,m=k,0
+                while k<=hi and hist[k]>=cut do m=max(m,hist[k]); k=k+1 end
+                if k-start>=max(1,(hi-lo+1)*0.008) then
+                    cores[#cores+1]={s=start,e=k-1,m=m}
+                end
+            else k=k+1 end
+        end
+        for i=2,#cores do
+            local u,v=cores[i-1],cores[i]
+            local depth,center=peak,(u.e+v.s)/2
+            local mid=center
+            for r=u.e+1,v.s-1 do
+                if hist[r]<depth or (hist[r]==depth and abs(r-center)<abs(mid-center)) then
+                    mid,depth=r,hist[r]
+                end
+            end
+            local len=min(u.e-u.s+1,v.e-v.s+1)
+            if depth<min(u.m,v.m)*(0.025+0.35*sensitivity) and v.s-u.e-1>=max(1,len*0.018) then
+                gaps[#gaps+1]={a=u.e+1,b=v.s-1,m=mid}
+            end
+        end
+    end
+    -- Route each separation around ascenders or descenders at the valley.
+    -- Only inspect the sparse interval between adjacent line cores.
+    local ranges={}
+    local first=lo
+    for _,g in ipairs(gaps) do
+        local upper,lower=g.a-1,g.b+1
+        local split={}
+        for x=0,w-1 do
+            local m=g.m
+            img:GetPixel(x,h-m,p)
+            if p.A>0 then
+                local top,bot=m,m
+                while top>=g.a do
+                    img:GetPixel(x,h-top,p)
+                    if p.A<=0 then break end
+                    top=top-1
+                end
+                while bot<=g.b do
+                    img:GetPixel(x,h-bot,p)
+                    if p.A<=0 then break end
+                    bot=bot+1
+                end
+                if top<g.a and bot>g.b then
+                    m=g.m
+                elseif top<g.a or (bot<=g.b and bot-m<m-top) then m=bot-1
+                else m=top end
+            end
+            split[x]=m
+        end
+        -- A very short isolated run can be the edge of a brush stroke.
+        -- Use a local majority of neighboring columns with ink at the valley.
+        local radius=max(1,min(8,floor((g.b-g.a+1)*0.15+0.5)))
+        local smooth={}
+        for x=0,w-1 do
+            local m=split[x]
+            local vals={}
+            for j=max(0,x-radius),min(w-1,x+radius) do
+                if split[j]~=g.m then vals[#vals+1]=split[j] end
+            end
+            if #vals>=3 then
+                table.sort(vals)
+                local z=vals[floor((#vals+1)/2)]
+                if (m-g.m)*(z-g.m)<=0 then m=z end
+            end
+            smooth[x]=m
+            if m>upper then upper=m end
+            if m+1<lower then lower=m+1 end
+        end
+        g.split=smooth
+        -- Ignore isolated low-alpha specks and empty rows between lines.
+        while upper>first and hist[upper]<edge do upper=upper-1 end
+        while lower<hi and hist[lower]<edge do lower=lower+1 end
+        ranges[#ranges+1]={first,upper}
+        first=lower
+    end
+    ranges[#ranges+1]={first,hi}
+    return ranges,gaps,left,right
+end
+
+function Process(req)
+    local img=InInk:GetValue(req)
+    if not img then return end
+    local strength=Warmth:GetValue(req).Value
+    local hold=Hold:GetValue(req).Value
+    local white=max(hold+0.0001,WhiteAt:GetValue(req).Value)
+    local bands,gaps,left,right=measure(img,AutoLines:GetValue(req).Value>0.5,Separation:GetValue(req).Value)
+    if not bands then OutInk:Set(req,img); return end
+    local out=img:Copy()
+    local p=Pixel()
+    local idx=1
+    for row=1,img.Height do
+        while gaps[idx] and row>gaps[idx].b do idx=idx+1 end
+        local g=gaps[idx]
+        local function tint(line)
+            local t=(row-line[1])/max(1,line[2]-line[1])
+            return strength*min(1,max(0,(white-t)/(white-hold)))
+        end
+        local factor=tint(bands[idx])
+        local cross=g and row>=g.a
+        local nextFactor=cross and tint(bands[idx+1]) or factor
+        local y=img.Height-row
+        for x=left[row],right[row] do
+            img:GetPixel(x,y,p)
+            if p.A>0 then
+                local q=(cross and row>g.split[x]) and nextFactor or factor
+                p.R=p.A
+                p.G=p.A*(1-q*(35/255))
+                p.B=p.A*(1-q*(67/255))
+                out:SetPixel(x,y,p)
+            end
+        end
+    end
+    OutInk:Set(req,out)
+end

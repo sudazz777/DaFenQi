@@ -35,7 +35,9 @@ struct ManifestTests {
         precondition(catalog.plugins.map(\.id) == index.plugins.map(\.id))
         precondition(catalog.plugins.map(\.version) == index.plugins.map(\.version))
         precondition(catalog.plugins.map(\.sha256) == index.plugins.map(\.sha256))
-        precondition(index.plugins.count == 5)
+        let expected = ["optimized-media", "smart-beat", "srt-subtitle-style-presets",
+                        "srt-to-plain-text", "subtitle-search", "custom-effects"]
+        precondition(Set(index.plugins.map(\.id)) == Set(expected))
         let smartBeat = index.plugins.first { $0.id == "smart-beat" }!
         for old in smartBeat.supersededVersions ?? [] {
             precondition(smartBeat.isUpdate(from: old))
@@ -58,6 +60,6 @@ struct ManifestTests {
                 fatalError("An unverified archive was accepted")
             } catch is ManagerError {}
         }
-        print("PASS all five packages, detection of older installations, rejection of corrupt downloads")
+        print("PASS all packages, detection of older installations, rejection of corrupt downloads")
     }
 }

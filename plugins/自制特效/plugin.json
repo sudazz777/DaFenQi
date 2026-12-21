@@ -1,0 +1,10 @@
+{
+  "id": "custom-effects",
+  "name": "自制特效",
+  "version": "1.0.0",
+  "entry": "自制特效.lua",
+  "package": "custom-effects-macos.zip",
+  "runtime": "host-lua",
+  "install": "一键安装.command",
+  "uninstall": "一键卸载.command"
+}
