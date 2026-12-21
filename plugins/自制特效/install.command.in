@@ -26,13 +26,15 @@ known_previous() {
                 6fab39c436eb712b911a3a14ac02f2a5e6805a5b271e494370b056ea1815c954|\
                 ae884117269a2f5fc52341852b43303aaab934670cd9ae262aa9109d33e82b3d) return 0 ;;
             esac ;;
+        文字渐变.setting) [[ "$actual" == "ee6cd32466b21ffc024cad461b3567dd1011cb6ee7078ac6c80b045783bd7fa2" ]] && return 0 ;;
         自制特效.lua)
             case "$actual" in
                 d6cecbc4e0508b9d099d8b27168a8b45771d75c17a1f839ae8b08b72fc1bb37e|\
                 d7d4dd35eeddc74de2a5d1ebe50c69884e5c753d296803eeffe90c652094ef99|\
                 f4273bb491d7fe5c8982d16851f77807ac089913154bee35ef97866839cef889|\
                 aa82a1ffa1e31b4923674e94505586aed0b72213eda263044cfa6fb3f80fdf3c|\
-                d6045a0eb743f4ce8dacca166f678f9f25780fe54ec0f91e00917683f1370cb6) return 0 ;;
+                d6045a0eb743f4ce8dacca166f678f9f25780fe54ec0f91e00917683f1370cb6|\
+                05ceee1fca13bea6c2f3b97e1dd21c69951fa4b1c10d0ed7fb4622ce9b5005d0) return 0 ;;
             esac ;;
         杏白渐变.large.png) [[ "$actual" == "3f410f7a7e0d9a80428e5b12cfcb724b811a057df67a005676649057439eddc0" ]] && return 0 ;;
         杏白渐变.large@2x.png) [[ "$actual" == "99c0a7c5ef42fa3c3f74cace5c2db445ba42ab3b58f94239248d05d1ba125fad" ]] && return 0 ;;
@@ -97,7 +99,7 @@ else
             known_previous "$dst" || fail "安装文件已变化 $dst"
             if [[ -z "$saved" ]]; then
                 mkdir -p "$backups"
-                saved="$(mktemp -d "$backups/custom-effects-before-1.0.5.XXXXXXXX")"
+                saved="$(mktemp -d "$backups/custom-effects-before-1.0.6.XXXXXXXX")"
                 echo "旧版备份保存在 $saved"
             fi
             mkdir -p "$saved/${rel%/*}"
@@ -116,7 +118,7 @@ else
         if [[ -f "$dst" && ! -L "$dst" ]] && known_previous "$dst"; then
             mkdir -p "$backups"
             if [[ -z "$saved" ]]; then
-                saved="$(mktemp -d "$backups/custom-effects-before-1.0.5.XXXXXXXX")"
+                saved="$(mktemp -d "$backups/custom-effects-before-1.0.6.XXXXXXXX")"
             fi
             mkdir -p "$saved/${rel%/*}"
             replaced+=("$rel")

@@ -14,6 +14,7 @@
     Input3 = InstanceInput { SourceOp = "InkRows", Source = "Warmth", Name = "顶部色浓度", Default = 1, },
     Input4 = InstanceInput { SourceOp = "InkRows", Source = "GradientCenter", Name = "渐变位置", Default = 0.385, },
     Input5 = InstanceInput { SourceOp = "InkRows", Source = "GradientWidth", Name = "渐变羽化", Default = 0.63, },
+    Input12 = InstanceInput { SourceOp = "InkRows", Source = "ResetAll", Name = "恢复所有参数", Page = "Controls", },
    },
    Outputs = {
     MainOutput1 = InstanceOutput { SourceOp = "InkRows", Source = "Output", },
@@ -28,6 +29,14 @@
       DirectControls = Input { Value = 1, },
       GradientCenter = Input { Value = 0.385, },
       GradientWidth = Input { Value = 0.63, },
+     },
+     UserControls = ordered() {
+      ResetAll = {
+       INPID_InputControl = "ButtonControl", LINKID_DataType = "Number",
+       LINKS_Name = "恢复所有参数", ICS_ControlPage = "Controls",
+       INP_External = false, ICD_Width = 1,
+       BTNCS_Execute = "local ids={'AutoLines','Separation','Warmth','GradientCenter','GradientWidth','TopRed','TopGreen','TopBlue','BottomRed','BottomGreen','BottomBlue'}\nlocal defaults={1,0.5,1,0.385,0.63,1,220/255,188/255,1,1,1}\nlocal inside=tool:GetAttrs().TOOLS_RegID=='Fuse.ApricotInk'\nlocal ports={}\nfor _,p in pairs(tool:GetInputList()) do ports[p:GetAttrs().INPS_ID]=p end\nfor i,id in ipairs(ids) do\n local key=inside and id or ('Input'..i)\n local p=ports[key]\n if p and not p:GetConnectedOutput() and (p:GetExpression() or '')=='' then\n  tool:SetInput(key,defaults[i])\n end\nend",
+      },
      },
      ViewInfo = OperatorInfo { Pos = { 0, 0 } },
     },
