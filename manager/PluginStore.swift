@@ -2,11 +2,22 @@ import AppKit
 import CryptoKit
 import Foundation
 
+enum PluginSection: String, CaseIterable, Identifiable {
+    case plugins = "插件"
+    case effects = "特效"
+    var id: String { rawValue }
+}
+
 struct Plugin: Codable, Identifiable, Sendable {
     let id, name, version, entry, package, runtime, install, uninstall, sha256, entrySha256: String
     let packageBytes, firstInstallBytes, estimatedInstalledBytes: Int64?
     let supersededVersions: [String]?
     let previousEntryVersions: [String: String]?
+    let category: String?
+
+    var section: PluginSection {
+        category == "effects" || id == "custom-effects" ? .effects : .plugins
+    }
 
     func isUpdate(from installed: String) -> Bool {
         if installed == version { return false }

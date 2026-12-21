@@ -5,6 +5,7 @@ import SwiftUI
 final class Manager: ObservableObject {
     enum CheckScope { case automatic, plugins, software }
 
+    @Published var section: PluginSection = .plugins
     @Published var bundled: [Plugin] = []
     @Published var plugins: [Plugin] = []
     @Published var githubVersions: [String: String] = [:]
@@ -109,7 +110,14 @@ final class Manager: ObservableObject {
         checking = false
         if checkPlugins {
             githubVersions = Dictionary(uniqueKeysWithValues: catalog.plugins.map { ($0.id, $0.version) })
-            plugins = catalog.plugins
+            // A cached public index can predate the app bundle. Never offer a downgrade.
+            plugins = catalog.plugins.map { remote in
+                if let local = bundled.first(where: { $0.id == remote.id }),
+                   local.isUpdate(from: remote.version), !remote.isUpdate(from: local.version) {
+                    return local
+                }
+                return remote
+            } + bundled.filter { local in !catalog.plugins.contains { $0.id == local.id } }
             if !busy {
                 refreshLocal()
                 let count = plugins.filter(updateAvailable).count
@@ -216,6 +224,8 @@ final class Manager: ObservableObject {
             }.value
             if removing {
                 status = "已卸载「\(plugin.name)」。重启达芬奇后菜单会更新。"
+            } else if plugin.id == "custom-effects" {
+                status = "已安装「自制特效」。重启达芬奇后，请打开「工具箱 → 特效 → SEN」。"
             } else if log.contains("音乐标签模型尚未下载完整") {
                 status = "已安装「\(plugin.name)」。标签模型可通过「重新安装」续传。"
             } else {
@@ -253,12 +263,19 @@ struct PluginManagerApp: App {
             ManagerView(manager: lifecycle.manager)
                 .frame(minWidth: 680, minHeight: 480)
         }
-        .defaultSize(width: 760, height: 525)
+        .defaultSize(width: 760, height: 578)
     }
 }
 
 struct ManagerView: View {
     @ObservedObject var manager: Manager
+
+    private func tabTitle(_ section: PluginSection) -> String {
+        let items = manager.plugins.filter { $0.section == section }
+        let updates = items.filter(manager.updateAvailable).count
+        let count = "\(section.rawValue)  \(items.count)"
+        return updates > 0 ? count + " · \(updates) 可更新" : count
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -274,10 +291,25 @@ struct ManagerView: View {
                     .buttonStyle(.borderedProminent)
                     .disabled(manager.readingCatalog)
             }
-            ScrollView {
-                VStack(spacing: 8) {
-                    ForEach(manager.plugins) { plugin in pluginRow(plugin) }
+            Picker("分类", selection: $manager.section) {
+                ForEach(PluginSection.allCases) { group in
+                    Text(tabTitle(group)).tag(group)
                 }
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .controlSize(.large)
+            .accessibilityLabel("插件和特效分类")
+            ScrollView {
+                let items = manager.plugins.filter { $0.section == manager.section }
+                VStack(spacing: 8) {
+                    if items.isEmpty {
+                        Text("此分类暂无内容，请点击「检查插件更新」。")
+                            .foregroundStyle(.secondary).padding(.vertical, 36)
+                    }
+                    ForEach(items) { plugin in pluginRow(plugin) }
+                }
+                .padding(.trailing, 4)
             }
             VStack(alignment: .leading, spacing: 7) {
                 if let progress = manager.progress {
@@ -322,7 +354,9 @@ struct ManagerView: View {
                 if let removing = manager.removing { Task { await manager.perform(removing, removing: true) } }
             }
         } message: {
-            if manager.removing?.id == "smart-beat" {
+            if manager.removing?.section == .effects {
+                Text("卸载后，引用这些特效的工程可能无法正常显示。请先确认工程不再依赖这些特效。")
+            } else if manager.removing?.id == "smart-beat" {
                 Text("同时删除此插件的模型、缓存和独立环境。")
             }
         }
@@ -373,11 +407,15 @@ struct ManagerView: View {
         let installed = manager.installedVersions[plugin.id]
         let update = manager.updateAvailable(plugin)
         return HStack(spacing: 12) {
-            Image(systemName: plugin.id == "smart-beat" ? "waveform" :
+            Image(systemName: plugin.section == .effects ? "wand.and.stars" :
+                    plugin.id == "smart-beat" ? "waveform" :
                     plugin.id == "optimized-media" ? "film" : "captions.bubble")
                 .font(.title3).foregroundStyle(Color.accentColor).frame(width: 32)
             VStack(alignment: .leading, spacing: 4) {
                 Text(plugin.name).font(.headline)
+                if plugin.id == "custom-effects" {
+                    Text("杏白渐变  ·  工具箱 → 特效 → SEN").font(.subheadline)
+                }
                 Text(pluginDetails(plugin, installed: installed, update: update))
                     .font(.subheadline).foregroundStyle(.secondary)
                     .help(plugin.runtime == "desktop-python" ? "本机占用包含插件、运行环境、模型和安装缓存。首次下载量为估算。" : "")

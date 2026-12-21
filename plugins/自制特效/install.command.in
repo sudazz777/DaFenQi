@@ -8,6 +8,16 @@ backups="$root/DaFenQiManager/backups"
 paths=(@PATHS@)
 fail() { echo "$1" >&2; exit 1; }
 [[ "$action" == install || "$action" == uninstall ]] || fail "无效操作。"
+known_previous() {
+    local expected
+    case "${1##*/}" in
+        ApricotInk.fuse) expected=a9366bdd512a15b0a68c9d5f47008cf5ef96239951ac308bf894bf865c638cc6 ;;
+        杏白渐变.setting|浅杏渐白.setting) expected=fdb9d3530abb4275da7a1868ba14800fc911595607e3fb313219f22cc9700e5f ;;
+        自制特效.lua) expected=d6cecbc4e0508b9d099d8b27168a8b45771d75c17a1f839ae8b08b72fc1bb37e ;;
+        *) return 1 ;;
+    esac
+    [[ "$(/usr/bin/shasum -a 256 "$1" | cut -d ' ' -f 1)" == "$expected" ]]
+}
 for rel in "${paths[@]}"; do
     src="${rel##*/}"
     dst="$fusion/$rel"
@@ -16,6 +26,7 @@ for rel in "${paths[@]}"; do
     if [[ -e "$dst" ]]; then
         [[ -f "$dst" ]] || fail "目标不是普通文件 $dst"
         if ! cmp -s "$src" "$dst"; then
+            if [[ "$action" == install ]] && known_previous "$dst"; then continue; fi
             if [[ "$action" == install || "$rel" == Scripts/* ]]; then
                 fail "已有不同版本，请先备份并移开 $dst"
             fi
@@ -37,6 +48,8 @@ if [[ "$action" == uninstall ]]; then
 else
     # Publish the manager entry last. Roll back only newly created, unchanged files.
     added=()
+    saved=""
+    replaced=()
     rollback() {
         local rel dst
         for rel in "${added[@]+"${added[@]}"}"; do
@@ -45,11 +58,27 @@ else
                 rm -f "$dst"
             fi
         done
+        for rel in "${replaced[@]+"${replaced[@]}"}"; do
+            if [[ ! -e "$fusion/$rel" && -f "$saved/$rel" ]]; then
+                mv "$saved/$rel" "$fusion/$rel"
+            fi
+        done
     }
     trap rollback EXIT
     for rel in "${paths[@]}"; do
         dst="$fusion/$rel"
         mkdir -p "${dst%/*}"
+        if [[ -f "$dst" ]] && ! cmp -s "${rel##*/}" "$dst"; then
+            known_previous "$dst" || fail "安装文件已变化 $dst"
+            if [[ -z "$saved" ]]; then
+                mkdir -p "$backups"
+                saved="$(mktemp -d "$backups/custom-effects-1.0.0.XXXXXXXX")"
+                echo "旧版备份保存在 $saved"
+            fi
+            mkdir -p "$saved/${rel%/*}"
+            replaced+=("$rel")
+            mv "$dst" "$saved/$rel"
+        fi
         if [[ ! -e "$dst" ]]; then
             cp -n "${rel##*/}" "$dst"
             added+=("$rel")
@@ -59,7 +88,7 @@ else
     # Migrate only an identical, previously installed standalone template.
     trap - EXIT
     for old in "$fusion/Templates/Edit/Effects/浅杏渐白.setting" "$fusion/Templates/Edit/Effects/SEN/浅杏渐白.setting"; do
-        if [[ -f "$old" && ! -L "$old" ]] && cmp -s "$old" "杏白渐变.setting"; then
+        if [[ -f "$old" && ! -L "$old" ]] && { cmp -s "$old" "杏白渐变.setting" || known_previous "$old"; }; then
             mkdir -p "$backups"
             saved="$(mktemp -d "$backups/standalone.XXXXXXXX")"
             mv "$old" "$saved/"

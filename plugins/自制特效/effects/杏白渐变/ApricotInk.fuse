@@ -10,7 +10,7 @@ function Create()
     local function slider(label,key,d)
         return self:AddInput(label,key,{LINKID_DataType="Number",
             INPID_InputControl="SliderControl",INP_Default=d,INP_MinScale=0,INP_MaxScale=1,
-            INP_MinAllowed=0,INP_MaxAllowed=1})
+            INP_MinAllowed=key=="Hold" and -0.5 or 0,INP_MaxAllowed=key=="WhiteAt" and 1.5 or 1})
     end
     AutoLines=self:AddInput("自动分行","AutoLines",{LINKID_DataType="Number",
         INPID_InputControl="CheckboxControl",INP_Default=1,INP_Integer=true})
@@ -27,18 +27,41 @@ local function measure(img,auto,sensitivity)
     local w,h=img.Width,img.Height
     local p=Pixel()
     local hist,left,right={},{},{}
+    -- Cache runs of fully opaque pixels. Interpreted Lua need not fetch them
+    -- twice. Cap fragmentation and fall back to a span for noisy rows.
+    local runs={}
     local peak,total=0,0
     for row=1,h do
         local mass,l,r=0,w,-1
+        local spans,start={},nil
         local y=h-row
         for x=0,w-1 do
             img:GetPixel(x,y,p)
             local a=p.A
+            if spans then
+                if a>0 and a==1 then
+                    if not start then start=x end
+                elseif start then
+                    if x-start>=8 then
+                        spans[#spans+1]=start
+                        spans[#spans+1]=x-1
+                        if #spans>=128 then spans=nil end
+                    end
+                    start=nil
+                end
+            end
             if a>0 then
                 mass=mass+a
                 if x<l then l=x end
                 r=x
             end
+        end
+        if spans then
+            if start and w-start>=8 then
+                spans[#spans+1]=start
+                spans[#spans+1]=w-1
+            end
+            if #spans>0 then runs[row]=spans end
         end
         peak=max(peak,mass)
         total=total+mass
@@ -85,48 +108,52 @@ local function measure(img,auto,sensitivity)
     for _,g in ipairs(gaps) do
         local upper,lower=g.a-1,g.b+1
         local split={}
-        for x=0,w-1 do
-            local m=g.m
-            img:GetPixel(x,h-m,p)
-            if p.A>0 then
-                local top,bot=m,m
-                while top>=g.a do
-                    img:GetPixel(x,h-top,p)
-                    if p.A<=0 then break end
-                    top=top-1
+        if hist[g.m]>0 then
+            for x=0,w-1 do
+                local m=g.m
+                img:GetPixel(x,h-m,p)
+                if p.A>0 then
+                    local top,bot=m,m
+                    while top>=g.a do
+                        img:GetPixel(x,h-top,p)
+                        if p.A<=0 then break end
+                        top=top-1
+                    end
+                    while bot<=g.b do
+                        img:GetPixel(x,h-bot,p)
+                        if p.A<=0 then break end
+                        bot=bot+1
+                    end
+                    if top<g.a and bot>g.b then
+                        m=g.m
+                    elseif top<g.a or (bot<=g.b and bot-m<m-top) then m=bot-1
+                    else m=top end
                 end
-                while bot<=g.b do
-                    img:GetPixel(x,h-bot,p)
-                    if p.A<=0 then break end
-                    bot=bot+1
+                split[x]=m
+            end
+            -- A very short isolated run can be the edge of a brush stroke.
+            -- Use a local majority of neighboring columns with ink at the valley.
+            local radius=max(1,min(8,floor((g.b-g.a+1)*0.15+0.5)))
+            local smooth={}
+            for x=0,w-1 do
+                local m=split[x]
+                local vals={}
+                for j=max(0,x-radius),min(w-1,x+radius) do
+                    if split[j]~=g.m then vals[#vals+1]=split[j] end
                 end
-                if top<g.a and bot>g.b then
-                    m=g.m
-                elseif top<g.a or (bot<=g.b and bot-m<m-top) then m=bot-1
-                else m=top end
+                if #vals>=3 then
+                    table.sort(vals)
+                    local z=vals[floor((#vals+1)/2)]
+                    if (m-g.m)*(z-g.m)<=0 then m=z end
+                end
+                smooth[x]=m
+                if m>upper then upper=m end
+                if m+1<lower then lower=m+1 end
             end
-            split[x]=m
+            g.split=smooth
+        else
+            upper,lower=g.m,g.m+1
         end
-        -- A very short isolated run can be the edge of a brush stroke.
-        -- Use a local majority of neighboring columns with ink at the valley.
-        local radius=max(1,min(8,floor((g.b-g.a+1)*0.15+0.5)))
-        local smooth={}
-        for x=0,w-1 do
-            local m=split[x]
-            local vals={}
-            for j=max(0,x-radius),min(w-1,x+radius) do
-                if split[j]~=g.m then vals[#vals+1]=split[j] end
-            end
-            if #vals>=3 then
-                table.sort(vals)
-                local z=vals[floor((#vals+1)/2)]
-                if (m-g.m)*(z-g.m)<=0 then m=z end
-            end
-            smooth[x]=m
-            if m>upper then upper=m end
-            if m+1<lower then lower=m+1 end
-        end
-        g.split=smooth
         -- Ignore isolated low-alpha specks and empty rows between lines.
         while upper>first and hist[upper]<edge do upper=upper-1 end
         while lower<hi and hist[lower]<edge do lower=lower+1 end
@@ -134,41 +161,77 @@ local function measure(img,auto,sensitivity)
         first=lower
     end
     ranges[#ranges+1]={first,hi}
-    return ranges,gaps,left,right
+    return ranges,gaps,left,right,runs
 end
 
-function Process(req)
-    local img=InInk:GetValue(req)
-    if not img then return end
-    local strength=Warmth:GetValue(req).Value
-    local hold=Hold:GetValue(req).Value
-    local white=max(hold+0.0001,WhiteAt:GetValue(req).Value)
-    local bands,gaps,left,right=measure(img,AutoLines:GetValue(req).Value>0.5,Separation:GetValue(req).Value)
-    if not bands then OutInk:Set(req,img); return end
+local function readControl(port,req,default,lo,hi)
+    local param=port:GetValue(req)
+    local v=param and tonumber(param.Value)
+    if not v or v~=v or abs(v)==math.huge then return default end
+    return min(hi or 1,max(lo or 0,v))
+end
+
+local function render(img,req)
+    local strength=readControl(Warmth,req,1)
+    local hold=readControl(Hold,req,0.07,-0.5,1)
+    local white=max(hold,readControl(WhiteAt,req,0.7,0,1.5))
+    local bands,gaps,left,right,runs=measure(img,readControl(AutoLines,req,1)>0.5,
+                                             readControl(Separation,req,0.5))
+    if not bands then return img end
     local out=img:Copy()
+    if not out then return img end
     local p=Pixel()
     local idx=1
+    local function tint(line,row)
+        local t=(row-line[1])/max(1,line[2]-line[1])
+        if white==hold then return t<hold and strength or 0 end
+        return strength*min(1,max(0,(white-t)/(white-hold)))
+    end
     for row=1,img.Height do
         while gaps[idx] and row>gaps[idx].b do idx=idx+1 end
         local g=gaps[idx]
-        local function tint(line)
-            local t=(row-line[1])/max(1,line[2]-line[1])
-            return strength*min(1,max(0,(white-t)/(white-hold)))
-        end
-        local factor=tint(bands[idx])
+        local factor=tint(bands[idx],row)
         local cross=g and row>=g.a
-        local nextFactor=cross and tint(bands[idx+1]) or factor
+        local nextFactor=cross and tint(bands[idx+1],row) or factor
         local y=img.Height-row
+        local spans,j=runs[row],1
+        local first=spans and spans[1]
+        local green,blue=1-factor*(35/255),1-factor*(67/255)
         for x=left[row],right[row] do
-            img:GetPixel(x,y,p)
-            if p.A>0 then
-                local q=(cross and row>g.split[x]) and nextFactor or factor
-                p.R=p.A
-                p.G=p.A*(1-q*(35/255))
-                p.B=p.A*(1-q*(67/255))
+            if first and x>=first then
+                p.A=1
+                if x==spans[j+1] then j=j+2; first=spans[j] end
+            else
+                img:GetPixel(x,y,p)
+            end
+            local a=p.A
+            if a>0 then
+                p.R=a
+                if cross and row>(g.split and g.split[x] or g.m) then
+                    p.G=a*(1-nextFactor*(35/255))
+                    p.B=a*(1-nextFactor*(67/255))
+                else
+                    p.G=a*green
+                    p.B=a*blue
+                end
                 out:SetPixel(x,y,p)
             end
         end
+    end
+    return out
+end
+
+function Process(req)
+    local received,img=pcall(function() return InInk:GetValue(req) end)
+    if not received or not img then return end
+    if not img.Width or not img.Height or img.Width<=0 or img.Height<=0 then
+        OutInk:Set(req,img)
+        return
+    end
+    local ok,out=pcall(render,img,req)
+    if not ok then
+        print("Apricot Ink: frame processing failed, passing through the input.")
+        out=img
     end
     OutInk:Set(req,out)
 end

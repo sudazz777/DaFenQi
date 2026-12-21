@@ -38,6 +38,9 @@ struct ManifestTests {
         let expected = ["optimized-media", "smart-beat", "srt-subtitle-style-presets",
                         "srt-to-plain-text", "subtitle-search", "custom-effects"]
         precondition(Set(index.plugins.map(\.id)) == Set(expected))
+        precondition(index.plugins.filter { $0.section == .effects }.map(\.id) == ["custom-effects"])
+        precondition(index.plugins.filter { $0.section == .plugins }.count == 5)
+        precondition(catalog.plugins.map(\.section) == index.plugins.map(\.section))
         let smartBeat = index.plugins.first { $0.id == "smart-beat" }!
         for old in smartBeat.supersededVersions ?? [] {
             precondition(smartBeat.isUpdate(from: old))
