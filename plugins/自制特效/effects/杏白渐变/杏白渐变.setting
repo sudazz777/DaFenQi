@@ -14,7 +14,6 @@
     Input3 = InstanceInput { SourceOp = "InkRows", Source = "Warmth", Name = "顶部色浓度", Default = 1, },
     Input4 = InstanceInput { SourceOp = "InkRows", Source = "InkCenter", Name = "渐变位置", Default = 0.385, },
     Input5 = InstanceInput { SourceOp = "InkRows", Source = "InkFeather", Name = "渐变羽化", Default = 0.63, },
-    Input12 = InstanceInput { SourceOp = "InkRows", Source = "InkDefaults", Name = "恢复默认参数", Page = "Controls", },
    },
    Outputs = {
     MainOutput1 = InstanceOutput { SourceOp = "InkRows", Source = "Output", },
@@ -41,12 +40,6 @@
        LINKS_Name = "渐变羽化", ICS_ControlPage = "Controls",
        INP_Default = 0.63, INP_MinScale = 0, INP_MaxScale = 3,
        INP_MinAllowed = 0, INP_MaxAllowed = 3,
-      },
-      InkDefaults = {
-       INPID_InputControl = "ButtonControl", LINKID_DataType = "Number",
-       LINKS_Name = "恢复默认参数", ICS_ControlPage = "Controls",
-       INP_External = false, ICD_Width = 1,
-       BTNCS_Execute = "local ids={'AutoLines','Separation','Warmth','InkCenter','InkFeather','TopRed','TopGreen','TopBlue','BottomRed','BottomGreen','BottomBlue'}\nlocal defaults={1,0.5,1,0.385,0.63,1,220/255,188/255,1,1,1}\nlocal inside=tool:GetAttrs().TOOLS_RegID=='Fuse.ApricotInk'\nlocal inputs={}\nfor _,v in pairs(tool:GetInputList()) do inputs[v:GetAttrs().INPS_ID]=v end\nfor i=1,#ids do\n local key=inside and ids[i] or ('Input'..i)\n local port=inputs[key]\n if port and not port:GetConnectedOutput() and (port:GetExpression() or '')=='' then tool:SetInput(key,defaults[i]) end\nend",
       },
      },
      ViewInfo = OperatorInfo { Pos = { 0, 0 } },

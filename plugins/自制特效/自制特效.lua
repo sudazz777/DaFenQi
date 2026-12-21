@@ -1,4 +1,4 @@
--- DaFenQi Plugin Version: 1.0.3
+-- DaFenQi Plugin Version: 1.0.4
 -- Opens a status / help dialog. The effect itself is applied in Edit.
 local app = fusion or fu or (resolve and resolve:Fusion())
 if not app then
@@ -18,7 +18,7 @@ elseif not template:find("InkRows = Fuse.ApricotInk", 1, true) or not template:f
 end
 local help = status .. "\n\n剪辑页 → 效果库 → 工具箱 → 特效 → SEN，搜索「杏白渐变」。\n" ..
     "把效果拖到透明文字片段上，在控制面板最上方点顶部颜色和底部颜色选色。\n用渐变位置移动中心，渐变羽化可调到 3 倍字高。\n" ..
-    "若多行文字被识别为一行，请提高分行灵敏度。单行误分时可关闭自动分行。\n还原时请用「恢复默认参数」，避免点击右上角的整项重置。"
+    "若多行文字被识别为一行，请提高分行灵敏度。单行误分时可关闭自动分行。\n需要重置整项效果时，点击效果名称右侧的圆箭头。"
 print(help)
 local ui = app.UIManager
 if not (ui and bmd and bmd.UIDispatcher) then return end
