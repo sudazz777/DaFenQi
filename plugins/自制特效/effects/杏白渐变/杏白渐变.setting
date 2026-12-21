@@ -3,17 +3,17 @@
   ApricotWhite = MacroOperator {
    Inputs = ordered() {
     MainInput1 = InstanceInput { SourceOp = "InkRows", Source = "Input", },
-    Input1 = InstanceInput { SourceOp = "InkRows", Source = "AutoLines", Name = "自动分行", Default = 1, },
-    Input2 = InstanceInput { SourceOp = "InkRows", Source = "Separation", Name = "分行灵敏度", Default = 0.5, },
-    Input3 = InstanceInput { SourceOp = "InkRows", Source = "Warmth", Name = "顶部色浓度", Default = 1, },
-    Input4 = InstanceInput { SourceOp = "InkRows", Source = "InkCenter", Name = "渐变位置", Default = 0.385, },
-    Input5 = InstanceInput { SourceOp = "InkRows", Source = "InkFeather", Name = "渐变羽化", Default = 0.63, },
     Input6 = InstanceInput { SourceOp = "InkRows", Source = "TopRed", Name = "顶部颜色", ControlGroup = 1, Default = 1, },
     Input7 = InstanceInput { SourceOp = "InkRows", Source = "TopGreen", ControlGroup = 1, Default = 0.8627450980392157, },
     Input8 = InstanceInput { SourceOp = "InkRows", Source = "TopBlue", ControlGroup = 1, Default = 0.7372549019607844, },
     Input9 = InstanceInput { SourceOp = "InkRows", Source = "BottomRed", Name = "底部颜色", ControlGroup = 2, Default = 1, },
     Input10 = InstanceInput { SourceOp = "InkRows", Source = "BottomGreen", ControlGroup = 2, Default = 1, },
     Input11 = InstanceInput { SourceOp = "InkRows", Source = "BottomBlue", ControlGroup = 2, Default = 1, },
+    Input1 = InstanceInput { SourceOp = "InkRows", Source = "AutoLines", Name = "自动分行", Default = 1, },
+    Input2 = InstanceInput { SourceOp = "InkRows", Source = "Separation", Name = "分行灵敏度", Default = 0.5, },
+    Input3 = InstanceInput { SourceOp = "InkRows", Source = "Warmth", Name = "顶部色浓度", Default = 1, },
+    Input4 = InstanceInput { SourceOp = "InkRows", Source = "InkCenter", Name = "渐变位置", Default = 0.385, },
+    Input5 = InstanceInput { SourceOp = "InkRows", Source = "InkFeather", Name = "渐变羽化", Default = 0.63, },
     Input12 = InstanceInput { SourceOp = "InkRows", Source = "InkDefaults", Name = "恢复默认参数", Page = "Controls", },
    },
    Outputs = {

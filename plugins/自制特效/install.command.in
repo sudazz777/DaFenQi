@@ -9,16 +9,16 @@ paths=(@PATHS@)
 fail() { echo "$1" >&2; exit 1; }
 [[ "$action" == install || "$action" == uninstall ]] || fail "无效操作。"
 known_previous() {
-    local expected previous
+    local expected previous recent=""
     case "${1##*/}" in
         ApricotInk.fuse) expected=a9366bdd512a15b0a68c9d5f47008cf5ef96239951ac308bf894bf865c638cc6; previous=411889310ca0c8cd89189002a86428118ef4966ea068294eedd3e7d910d7614e ;;
-        杏白渐变.setting|浅杏渐白.setting) expected=fdb9d3530abb4275da7a1868ba14800fc911595607e3fb313219f22cc9700e5f; previous=a4af307d0da24e51d233cdfd4f1224bc6b0727b4743e88655278a2a9101e72fd ;;
-        自制特效.lua) expected=d6cecbc4e0508b9d099d8b27168a8b45771d75c17a1f839ae8b08b72fc1bb37e; previous=d7d4dd35eeddc74de2a5d1ebe50c69884e5c753d296803eeffe90c652094ef99 ;;
+        杏白渐变.setting|浅杏渐白.setting) expected=fdb9d3530abb4275da7a1868ba14800fc911595607e3fb313219f22cc9700e5f; previous=a4af307d0da24e51d233cdfd4f1224bc6b0727b4743e88655278a2a9101e72fd; recent=835a00e6112c2509fd8edea13731457fd1b1c4d962245c6c4d065be5a9a67519 ;;
+        自制特效.lua) expected=d6cecbc4e0508b9d099d8b27168a8b45771d75c17a1f839ae8b08b72fc1bb37e; previous=d7d4dd35eeddc74de2a5d1ebe50c69884e5c753d296803eeffe90c652094ef99; recent=f4273bb491d7fe5c8982d16851f77807ac089913154bee35ef97866839cef889 ;;
         *) return 1 ;;
     esac
     local actual
     actual="$(/usr/bin/shasum -a 256 "$1" | cut -d ' ' -f 1)"
-    [[ "$actual" == "$expected" || "$actual" == "$previous" ]]
+    [[ "$actual" == "$expected" || "$actual" == "$previous" || "$actual" == "$recent" ]]
 }
 for rel in "${paths[@]}"; do
     src="${rel##*/}"
@@ -74,7 +74,7 @@ else
             known_previous "$dst" || fail "安装文件已变化 $dst"
             if [[ -z "$saved" ]]; then
                 mkdir -p "$backups"
-                saved="$(mktemp -d "$backups/custom-effects-before-1.0.2.XXXXXXXX")"
+                saved="$(mktemp -d "$backups/custom-effects-before-1.0.3.XXXXXXXX")"
                 echo "旧版备份保存在 $saved"
             fi
             mkdir -p "$saved/${rel%/*}"
