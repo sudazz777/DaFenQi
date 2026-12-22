@@ -202,6 +202,10 @@ final class Manager: ObservableObject {
             refreshLocal()
         }
         do {
+            if removing && plugin.id == "custom-effects" && local.receipt(plugin.id) == nil &&
+                !FileManager.default.fileExists(atPath: local.scripts.appendingPathComponent(plugin.entry).path) {
+                throw ManagerError("请先更新旧版自制特效，再卸载。")
+            }
             let package = removing ? local.receipt(plugin.id) ?? bundled.first(where: { $0.id == plugin.id }) ?? plugin : plugin
             let available = [local.archive(package), local.bundledArchive(package)]
             let stored = available.lazy.compactMap { try? Data(contentsOf: $0) }.first { digest($0) == package.sha256 }
@@ -414,7 +418,7 @@ struct ManagerView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(plugin.name).font(.headline)
                 if plugin.id == "custom-effects" {
-                    Text("杏白渐变  ·  工具箱 → 特效 → SEN").font(.subheadline)
+                    Text("文字渐变  ·  工具箱 → 特效 → SEN").font(.subheadline)
                 }
                 Text(pluginDetails(plugin, installed: installed, update: update))
                     .font(.subheadline).foregroundStyle(.secondary)

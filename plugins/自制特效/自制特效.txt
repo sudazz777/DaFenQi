@@ -1,0 +1,2 @@
+# DaFenQi Plugin Version: 1.0.7
+文字渐变位于剪辑页的「效果库 → 工具箱 → 特效 → SEN」。

@@ -4,10 +4,10 @@
     {
       "id": "custom-effects",
       "name": "自制特效",
-      "version": "1.0.6",
-      "entry": "自制特效.lua",
+      "version": "1.0.7",
+      "entry": "自制特效.txt",
       "package": "custom-effects-macos.zip",
-      "runtime": "host-lua",
+      "runtime": "fusion-effect",
       "install": "一键安装.command",
       "uninstall": "一键卸载.command",
       "category": "effects",
@@ -17,11 +17,12 @@
         "f4273bb491d7fe5c8982d16851f77807ac089913154bee35ef97866839cef889": "1.0.2",
         "aa82a1ffa1e31b4923674e94505586aed0b72213eda263044cfa6fb3f80fdf3c": "1.0.3",
         "d6045a0eb743f4ce8dacca166f678f9f25780fe54ec0f91e00917683f1370cb6": "1.0.4",
-        "05ceee1fca13bea6c2f3b97e1dd21c69951fa4b1c10d0ed7fb4622ce9b5005d0": "1.0.5"
+        "05ceee1fca13bea6c2f3b97e1dd21c69951fa4b1c10d0ed7fb4622ce9b5005d0": "1.0.5",
+        "9ba3dc4a745e8b1a5470bd2421c1205bb5c249c5bf56e571d97323670183fdbc": "1.0.6"
       },
-      "sha256": "b90a0a3b02f7a0b42ac864729202890bcf62b0e73493faa3dd27f1d540dea3ef",
-      "packageBytes": 118635,
-      "entrySha256": "9ba3dc4a745e8b1a5470bd2421c1205bb5c249c5bf56e571d97323670183fdbc"
+      "sha256": "70990d322080bc0c033836b29303c53c3aa4d1cabb8c3158fcb773231a349580",
+      "packageBytes": 117707,
+      "entrySha256": "a34839bb1ba6912c5525cfe6f6ff762a40c0d494e9daa6265f8b671fee411858"
     },
     {
       "id": "optimized-media",
@@ -42,7 +43,7 @@
     {
       "id": "smart-beat",
       "name": "智能踩点助手",
-      "version": "1.3.1",
+      "version": "1.3.2",
       "entry": "智能踩点助手.lua",
       "package": "smart-beat-macos.zip",
       "runtime": "host-lua",
@@ -56,9 +57,9 @@
       ],
       "firstInstallBytes": 8100000,
       "estimatedInstalledBytes": 17500000,
-      "sha256": "a76069a4711ae00dcf436e2cb127d99952ed98751d9763ba46e1cebcf30d9769",
-      "packageBytes": 7969910,
-      "entrySha256": "e4e7af4ded2b76af32df1f024bb35293acdaa2ada00b9e6958864744b5f3ef29"
+      "sha256": "e1200300831d2c13c4b807a28312f5d6d26146d5a9920442f1d396d866980bbf",
+      "packageBytes": 7971451,
+      "entrySha256": "e9507ed269660911ac3b0c294ebe5f25f81bf9adf6ccf2331986864c32ceb188"
     },
     {
       "id": "srt-subtitle-style-presets",

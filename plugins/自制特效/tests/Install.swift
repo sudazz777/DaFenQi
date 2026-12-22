@@ -13,6 +13,8 @@ struct CollectionTest {
         let local = LocalPlugins(home: home, bundle: root)
         let catalog = try VersionCatalog(bytes: Data(contentsOf: root.appendingPathComponent("dist/version.json")))
         let item = catalog.plugins.first { $0.id == "custom-effects" }!
+        precondition(item.entry == "自制特效.txt")
+        let help = local.scripts.appendingPathComponent("自制特效.lua")
         let bytes = try Data(contentsOf: local.bundledArchive(item))
         let base = local.scripts.deletingLastPathComponent().deletingLastPathComponent()
         let effects = base.appendingPathComponent("Templates/Edit/Effects")
@@ -35,6 +37,7 @@ struct CollectionTest {
         for _ in 0..<2 {
             _ = try local.run(item, bytes: bytes, removing: false)
             precondition(local.installed(item, comparing: catalog.plugins) == item.version)
+            precondition(!fm.fileExists(atPath: help.path))
             let unchanged = try Data(contentsOf: old)
             precondition(unchanged == Data("custom".utf8))
             for file in [fuse, target, icon] {
@@ -47,6 +50,10 @@ struct CollectionTest {
         for file in [fuse, target, icon] { precondition(!fm.fileExists(atPath: file.path)) }
         let kept = try Data(contentsOf: other)
         precondition(kept == Data("keep".utf8))
+        try Data("custom".utf8).write(to: help)
+        _ = try local.run(item, bytes: bytes, removing: false)
+        let custom = try Data(contentsOf: help)
+        precondition(custom == Data("custom".utf8))
         print("PASS conflict protection, migration, install, reinstall, receipts, cached uninstall, sibling preservation")
     }
 }

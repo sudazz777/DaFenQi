@@ -264,8 +264,19 @@ struct LocalPlugins: Sendable {
         return plugin
     }
 
+    // Upgrades replace the original help script with a plain-text receipt.
+    private func installedEntry(_ plugin: Plugin) -> URL {
+        let current = scripts.appendingPathComponent(plugin.entry)
+        if plugin.id == "custom-effects", !FileManager.default.fileExists(atPath: current.path),
+           let versions = plugin.previousEntryVersions {
+            let legacy = scripts.appendingPathComponent("自制特效.lua")
+            if let data = try? Data(contentsOf: legacy), versions[digest(data)] != nil { return legacy }
+        }
+        return current
+    }
+
     func installed(_ plugin: Plugin, comparing candidates: [Plugin]) -> String? {
-        let file = scripts.appendingPathComponent(plugin.entry)
+        let file = installedEntry(plugin)
         guard let payload = try? Data(contentsOf: file) else { return nil }
         if plugin.runtime == "desktop-python" {
             let path = home.appendingPathComponent("Library/Application Support/AutoBeat/current/app/autobeat/__init__.py")
@@ -286,7 +297,7 @@ struct LocalPlugins: Sendable {
 
     func installedBytes(_ plugin: Plugin) -> Int64? {
         let fm = FileManager.default
-        let launcher = scripts.appendingPathComponent(plugin.entry)
+        let launcher = installedEntry(plugin)
         guard let attributes = try? fm.attributesOfItem(atPath: launcher.path),
               let size = attributes[.size] as? NSNumber else { return nil }
         var total = size.int64Value

@@ -34,7 +34,8 @@ known_previous() {
                 f4273bb491d7fe5c8982d16851f77807ac089913154bee35ef97866839cef889|\
                 aa82a1ffa1e31b4923674e94505586aed0b72213eda263044cfa6fb3f80fdf3c|\
                 d6045a0eb743f4ce8dacca166f678f9f25780fe54ec0f91e00917683f1370cb6|\
-                05ceee1fca13bea6c2f3b97e1dd21c69951fa4b1c10d0ed7fb4622ce9b5005d0) return 0 ;;
+                05ceee1fca13bea6c2f3b97e1dd21c69951fa4b1c10d0ed7fb4622ce9b5005d0|\
+                9ba3dc4a745e8b1a5470bd2421c1205bb5c249c5bf56e571d97323670183fdbc) return 0 ;;
             esac ;;
         杏白渐变.large.png) [[ "$actual" == "3f410f7a7e0d9a80428e5b12cfcb724b811a057df67a005676649057439eddc0" ]] && return 0 ;;
         杏白渐变.large@2x.png) [[ "$actual" == "99c0a7c5ef42fa3c3f74cace5c2db445ba42ab3b58f94239248d05d1ba125fad" ]] && return 0 ;;
@@ -99,7 +100,7 @@ else
             known_previous "$dst" || fail "安装文件已变化 $dst"
             if [[ -z "$saved" ]]; then
                 mkdir -p "$backups"
-                saved="$(mktemp -d "$backups/custom-effects-before-1.0.6.XXXXXXXX")"
+                saved="$(mktemp -d "$backups/custom-effects-before-1.0.7.XXXXXXXX")"
                 echo "旧版备份保存在 $saved"
             fi
             mkdir -p "$saved/${rel%/*}"
@@ -112,13 +113,13 @@ else
         fi
         cmp -s "${rel##*/}" "$dst" || fail "文件校验失败 $dst"
     done
-    # Archive only the exact template and thumbnails shipped under earlier names.
-    for rel in Templates/Edit/Effects/{,SEN/}浅杏渐白.setting Templates/Edit/Effects/SEN/杏白渐变.{setting,wide.png,wide@2x.png,small.png,small@2x.png,large.png,large@2x.png}; do
+    # Move only unmodified legacy help scripts and obsolete effect assets to the backup.
+    for rel in Scripts/Utility/自制特效.lua Templates/Edit/Effects/{,SEN/}浅杏渐白.setting Templates/Edit/Effects/SEN/杏白渐变.{setting,wide.png,wide@2x.png,small.png,small@2x.png,large.png,large@2x.png}; do
         dst="$fusion/$rel"
         if [[ -f "$dst" && ! -L "$dst" ]] && known_previous "$dst"; then
             mkdir -p "$backups"
             if [[ -z "$saved" ]]; then
-                saved="$(mktemp -d "$backups/custom-effects-before-1.0.6.XXXXXXXX")"
+                saved="$(mktemp -d "$backups/custom-effects-before-1.0.7.XXXXXXXX")"
             fi
             mkdir -p "$saved/${rel%/*}"
             replaced+=("$rel")

@@ -1,4 +1,4 @@
--- DaFenQi Plugin Version: 1.3.1
+-- DaFenQi Plugin Version: 1.3.2
 local title = '智能踩点助手'
 local app = rawget(_G, 'resolve') or bmd.scriptapp('Resolve')
 local manager = assert(app:GetProjectManager(), '无法连接达芬奇。')
@@ -20,13 +20,13 @@ local theme = [[
         padding:6px 8px;min-height:20px;}
     QPushButton:hover {border-color:#78a4c9;}
     QPushButton:checked {background:#644e91;border-color:#a590ce;color:white;font-weight:600;}
-    QPushButton:disabled {color:#747e8e;background:#262b35;border-color:#353c4a;}
+    QPushButton:disabled {color:#abb4c5;background:#262b35;border-color:#353c4a;}
     QCheckBox {spacing:8px;}
 ]]
 local primary = [[QPushButton {background:#644e91;border:1px solid #9077bf;
     border-radius:5px;color:white;font-weight:600;}
     QPushButton:hover {background:#745ca3;}
-    QPushButton:disabled {background:#262b35;color:#747e8e;border-color:#353c4a;}]]
+    QPushButton:disabled {background:#262b35;color:#abb4c5;border-color:#353c4a;}]]
 
 local function details()
     local project = manager:GetCurrentProject()
@@ -41,7 +41,7 @@ local function context_line()
 end
 
 -- Reserve the footer before the first show so macOS does not resize the window while painting it.
-local windowHeight = 388
+local windowHeight = 458
 local window = dispatcher:AddWindow({
     ID = windowID, WindowTitle = title, Geometry = {160, 160, 570, windowHeight},
     MinimumSize = {540, windowHeight}, StyleSheet = theme,
@@ -73,13 +73,22 @@ local window = dispatcher:AddWindow({
     ui:Button{ID = 'Create', Text = '创建标记', StyleSheet = primary, Enabled = false, Weight = 0},
     ui:Label{ID = 'Status', Text = '选中时间线上的音乐后，点击「识别时间线」。', TextFormat = 'PlainText',
         StyleSheet = 'background:#242c39;border:1px solid #3b4659;border-radius:6px;padding:8px;',
-        MinimumSize = {0, 40}, WordWrap = true, Weight = 0},
+        MinimumSize = {0, 82}, WordWrap = true, Weight = 0},
 })
 window:SetAttribute('WA_QuitOnClose', false)
 local items = window:GetItems()
 local fit, regular
 local source, beats, indices, bpm, target, anchor
 local busy = false
+
+local function show_error(reason)
+    local message = tostring(reason):gsub('^.-%.lua:%d+:%s*', '')
+    if not message:find('[\128-\255]') or #message > 192 then
+        print(title .. ' ' .. tostring(reason))
+        message = '操作未完成，请重新识别音乐。详细信息见工作区控制台。'
+    end
+    items.Status.Text = message
+end
 
 local function clip_range(clip, fps)
     local speed = clip:GetSpeed() or {}
@@ -152,8 +161,9 @@ local function matching_clip()
         for _, clip in ipairs(timeline:GetItemListInTrack('audio', track) or {}) do
             if clip:GetUniqueId() == target.clip then
                 assert(not timeline:GetIsTrackLocked('audio', track), '请先解锁音乐所在音轨。')
-                local media = clip:GetMediaPoolItem()
-                assert(media and media:GetClipProperty('File Path') == source, '音乐已更换，请重新识别。')
+                local file, signature = tools.music_source(clip, fps)
+                assert(file == source and signature == target.signature and fps == target.fps,
+                    '音乐或内部剪口已变化，请重新识别。')
                 local frames, first = clip_range(clip, fps)
                 return clip, fps, frames, first, timeline
             end
@@ -205,8 +215,8 @@ local function write_markers()
             local locked = timeline:GetIsTrackLocked('audio', track)
             for _, other in ipairs(timeline:GetItemListInTrack('audio', track) or {}) do
                 if other:GetUniqueId() ~= target.clip then
-                    local media = other:GetMediaPoolItem()
-                    if media and media:GetClipProperty('File Path') == source then
+                    local readable, file, signature = pcall(tools.music_source, other, fps)
+                    if readable and file == source and signature == target.signature then
                         local ok, length = pcall(clip_range, other, fps)
                         if not locked and ok and math.abs(length - frames) <= 0.51 then
                             clips[#clips + 1] = other
@@ -250,7 +260,7 @@ function window.On.Drum.Clicked()
         items.Status.Text = '已将最近的重拍对准播放头。可修改 BPM，再点「创建标记」。'
     else
         anchor = nil
-        items.Status.Text = tostring(result)
+        show_error(result)
     end
     update()
 end
@@ -269,7 +279,7 @@ local function detect(picked, selected, display)
     items.Source.Text = display
     items.Status.Text = 'Beat This! Small 正在识别每小节第一拍…'
     update()
-    local ok, detected = pcall(tools.detect, engine, picked)
+    local ok, detected = pcall(tools.detect, engine, picked, selected.edits, selected.fps)
     if ok then
         source, beats, target = picked, detected.times, selected
         bpm, indices = detected.bpm, detected.indices
@@ -278,7 +288,7 @@ local function detect(picked, selected, display)
         items.Status.Text = items.Regular.Checked and not fit and '重拍不足以推算稳定间距，保留原始重拍。'
             or '已识别小节第一拍。创建标记前可校准。已有标记将保留。'
     else
-        items.Status.Text = tostring(detected)
+        show_error(detected)
     end
     busy = false
     update()
@@ -299,20 +309,18 @@ function window.On.DetectTimeline.Clicked()
         end
         assert(audio, '请先在时间线上选中一段音乐。')
         assert(not timeline:GetIsTrackLocked('audio', track), '请先解锁选中音乐的音轨。')
-        local media = audio:GetMediaPoolItem()
-        local file = media and media:GetClipProperty('File Path')
-        assert(type(file) == 'string' and file ~= '', '选中的片段没有可读取的本地音频文件。')
         local fps = tonumber(timeline:GetSetting('timelineFrameRate'))
         assert(fps and fps > 0, '无法确认时间线帧率。')
+        local file, signature, edits = tools.music_source(audio, fps)
         local frames, first, last = clip_range(audio, fps)
         return file, {project = project:GetUniqueId(), timeline = timeline:GetUniqueId(),
-            clip = audio:GetUniqueId(), duration = frames/fps, first = first, last = last},
-            string.format('A%d  ·  %s', track, audio:GetName())
+            clip = audio:GetUniqueId(), signature = signature, edits = edits, fps = fps, duration = frames/fps, first = first, last = last},
+            string.format('A%d  ·  %s%s', track, edits and ('复合音乐（' .. #edits .. ' 段）  ·  ') or '', audio:GetName())
     end)
     if not ok then
         reset_source()
-        items.Source.Text = '请在时间线选中一段音乐。'
-        items.Status.Text = tostring(path)
+        items.Source.Text = '尚未识别音乐。'
+        show_error(path)
         update()
         return
     end
@@ -324,7 +332,7 @@ function window.On.Create.Clicked()
     busy = true
     update()
     local ok, message = pcall(write_markers)
-    items.Status.Text = ok and message or tostring(message)
+    if ok then items.Status.Text = message else show_error(message) end
     busy = false
     update()
 end

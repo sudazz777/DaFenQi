@@ -1,10 +1,10 @@
 {
   "id": "custom-effects",
   "name": "自制特效",
-  "version": "1.0.6",
-  "entry": "自制特效.lua",
+  "version": "1.0.7",
+  "entry": "自制特效.txt",
   "package": "custom-effects-macos.zip",
-  "runtime": "host-lua",
+  "runtime": "fusion-effect",
   "install": "一键安装.command",
   "uninstall": "一键卸载.command",
   "category": "effects",
@@ -14,6 +14,7 @@
     "f4273bb491d7fe5c8982d16851f77807ac089913154bee35ef97866839cef889": "1.0.2",
     "aa82a1ffa1e31b4923674e94505586aed0b72213eda263044cfa6fb3f80fdf3c": "1.0.3",
     "d6045a0eb743f4ce8dacca166f678f9f25780fe54ec0f91e00917683f1370cb6": "1.0.4",
-    "05ceee1fca13bea6c2f3b97e1dd21c69951fa4b1c10d0ed7fb4622ce9b5005d0": "1.0.5"
+    "05ceee1fca13bea6c2f3b97e1dd21c69951fa4b1c10d0ed7fb4622ce9b5005d0": "1.0.5",
+    "9ba3dc4a745e8b1a5470bd2421c1205bb5c249c5bf56e571d97323670183fdbc": "1.0.6"
   }
 }

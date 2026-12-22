@@ -147,3 +147,36 @@ items.Regular.Checked=true
 events.Regular.Toggled()
 events.Create.Clicked()
 assert(not existing[63] and existing[150])
+
+-- A compound reuses a trimmed source and contains a crossfade without media.
+local original = clip.GetMediaPoolItem
+local function part(at,left,length)
+    return {GetClipEnabled=value(true),GetMediaPoolItem=original,
+        GetStart=value(at),GetLeftOffset=value(left),GetDuration=value(length),GetSpeed=clip.GetSpeed}
+end
+local edit1, edit2 = part(90000,100,300), part(90300,200,300)
+local transition = {GetClipEnabled=value(true),GetMediaPoolItem=value(nil),GetSourceStartFrame=value(nil)}
+local compound = {GetStartFrame=value(90000),GetEndFrame=value(90600),GetUniqueId=value('compound'),
+    GetTrackCount=value(1), GetIsTrackEnabled=value(true),GetItemListInTrack=value({edit1,transition,edit2})}
+clip.GetCompoundClip=value(compound)
+clip.GetMediaPoolItem=value({GetClipProperty=function(_,k) return k=='FPS' and 25 or '' end})
+local path,key,edits=tools.music_source(clip,25)
+assert(path=='/test.wav' and key and #edits==2)
+local mapped, flags=tools.remap({0,4,8,12,16,20},{false,true,false,true,false,true},edits,25)
+assert(table.concat(mapped,',')=='0,4,8,12,16,20' and flags[1] and not flags[4] and flags[5])
+tools.detect=function(_,file,parts,fps)
+    assert(file==path and #parts==2 and fps==25)
+    return {times={0,2,4,6,8,10},indices={1,5,9,13,17,21},bpm=120}
+end
+events.DetectTimeline.Clicked()
+assert(items.Create.Enabled and items.Source.Text:find('复合音乐') and items.Status.MinimumSize[2]>=72)
+existing={}
+edit2.GetLeftOffset=value(250)
+events.Create.Clicked()
+assert(not next(existing) and items.Status.Text:find('剪口') and not items.Status.Text:find('%.lua:'))
+edit2.GetMediaPoolItem=value({GetClipProperty=value('/second.wav')})
+events.DetectTimeline.Clicked()
+assert(not items.Create.Enabled and items.Status.Text:find('多首音乐') and not items.Status.Text:find('%.lua:'))
+clip.GetCompoundClip=value(nil)
+events.DetectTimeline.Clicked()
+assert(items.Status.Text:find('源文件') and not items.Status.Text:find('%.lua:'))
